@@ -140,7 +140,8 @@ begin
     into c from coupons cp
     join offers o on o.id = cp.offer_id
     join profiles p on p.id = cp.student_id
-    where cp.code = upper(trim(p_code));
+    where cp.code = upper(trim(p_code))
+    for update of cp;
   if not found then raise exception 'COUPON_NOT_FOUND'; end if;
   if c.status = 'redeemed' then raise exception 'ALREADY_REDEEMED'; end if;
   if c.valid_until < now() then raise exception 'EXPIRED'; end if;
