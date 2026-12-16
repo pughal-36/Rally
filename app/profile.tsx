@@ -271,6 +271,25 @@ export default function ProfileScreen() {
           onPress={handleLogout}
         />
       </View>
+
+      {student.role === 'admin' ? (
+        <Card style={styles.adminCard}>
+          <Text style={styles.adminTitle}>Organizer tools</Text>
+          <Text style={styles.adminSubtitle}>
+            Visible only to accounts with the admin role.
+          </Text>
+          <Button
+            title="Declare winners"
+            variant="secondary"
+            onPress={() => router.push('/admin/winners')}
+          />
+          <Button
+            title="Redeem coupon"
+            variant="secondary"
+            onPress={() => router.push('/admin/redeem')}
+          />
+        </Card>
+      ) : null}
     </Screen>
   );
 }
@@ -340,6 +359,18 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: spacing.sm,
+  },
+  adminCard: {
+    gap: spacing.sm,
+  },
+  adminTitle: {
+    fontSize: fontSizes.md,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  adminSubtitle: {
+    fontSize: fontSizes.xs,
+    color: colors.textMuted,
   },
   stateBox: {
     flex: 1,
