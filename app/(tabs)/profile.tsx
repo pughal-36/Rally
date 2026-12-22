@@ -9,10 +9,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { AppError, getSession, signOut, updateProfile } from '../src/api';
-import type { Student } from '../src/api/types';
-import { Badge, Button, Card, Screen, TextField } from '../src/components/ui';
-import { colors, spacing, typography } from '../src/theme';
+import { AppError, getSession, signOut, updateProfile } from '../../src/api';
+import type { Student } from '../../src/api/types';
+import { Badge, Button, Card, Screen, TextField } from '../../src/components/ui';
+import { colors, spacing, typography } from '../../src/theme';
 
 type ProfileLoadState =
   | { status: 'loading' }
@@ -238,6 +238,12 @@ export default function ProfileScreen() {
             )}
           </Card>
           <Button
+            label="Notification settings"
+            variant="secondary"
+            onPress={() => router.push('/settings/notifications')}
+            style={styles.settings}
+          />
+          <Button
             label="Log out"
             variant="text"
             loading={signingOut}
@@ -373,6 +379,10 @@ const styles = StyleSheet.create({
   },
   editButton: {
     width: '100%',
+  },
+  settings: {
+    width: '100%',
+    marginTop: spacing.md,
   },
   logout: {
     alignSelf: 'center',

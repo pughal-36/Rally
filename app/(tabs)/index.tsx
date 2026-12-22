@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   FlatList,
   Pressable,
@@ -15,6 +16,7 @@ import { listEvents } from '../../src/api';
 import type { EventItem } from '../../src/api/types';
 import { Button, Card, Screen, TextField } from '../../src/components/ui';
 import { EventCard } from '../../src/features/events/EventCard';
+import { promptOnFirstHomeVisit } from '../../src/features/notifications/permission';
 import {
   getFriendlyEventsErrorMessage,
   isClosingSoon,
@@ -42,6 +44,15 @@ export default function HomeFeedScreen() {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    void promptOnFirstHomeVisit().catch(() => {
+      Alert.alert(
+        'Reminders unavailable',
+        'You can manage event reminders later in your notification settings.'
+      );
+    });
+  }, []);
 
   const fetchEvents = useCallback(
     async (options?: { isRefresh?: boolean }) => {

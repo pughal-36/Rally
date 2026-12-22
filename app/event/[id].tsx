@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import QRCode from 'react-native-qrcode-svg';
 
 import { AppError, getEvent } from '../../src/api';
 import type { EventItem } from '../../src/api/types';
@@ -172,6 +173,22 @@ export default function EventDetailsScreen() {
           </Text>
           <Text style={styles.deadlineDate}>
             {formatEventDate(event.registrationDeadline)}
+          </Text>
+        </Card>
+
+        <Card style={styles.qrCard}>
+          <Text style={styles.cardKicker}>SAVE THE REGISTRATION LINK</Text>
+          <View style={styles.qrFrame}>
+            <QRCode
+              value={event.registrationUrl}
+              size={152}
+              color={colors.ink}
+              backgroundColor={colors.surface}
+              ecl="M"
+            />
+          </View>
+          <Text style={styles.qrCaption}>
+            Scan to open the event registration page.
           </Text>
         </Card>
 
@@ -438,6 +455,23 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     backgroundColor: colors.accentSoft,
     borderColor: colors.accentSoft,
+  },
+  qrCard: {
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
+  qrFrame: {
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  qrCaption: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    textAlign: 'center',
   },
   deadlineTop: {
     flexDirection: 'row',
