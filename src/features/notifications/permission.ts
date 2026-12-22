@@ -40,7 +40,11 @@ export async function requestNotificationPermissionOnFirstVisit(): Promise<void>
       return;
     }
     await AsyncStorage.setItem(FIRST_PROMPT_KEY, '1');
-    await requestNotificationPermission();
+    const result = await requestNotificationPermission();
+    if (result.granted) {
+      const { syncReminders } = await import('./scheduler');
+      await syncReminders();
+    }
   } catch {
     // Ignore permission check errors on initial launch so Home stays usable.
   }

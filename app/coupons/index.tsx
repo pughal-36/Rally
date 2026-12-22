@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { listMyCoupons } from '../../src/api';
 import type { Coupon } from '../../src/api/types';
@@ -51,30 +51,38 @@ export default function MyCouponsScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const hasLoadedRef = useRef<boolean>(false);
 
-  const fetchCoupons = useCallback(async (options?: { isRefresh?: boolean }) => {
-    const isRefresh = options?.isRefresh ?? false;
-    if (isRefresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-    setErrorMessage(null);
+  const fetchCoupons = useCallback(
+    async (options?: { isRefresh?: boolean; silent?: boolean }) => {
+      const isRefresh = options?.isRefresh ?? false;
+      const silent = options?.silent ?? false;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else if (!silent) {
+        setLoading(true);
+      }
+      setErrorMessage(null);
 
-    try {
-      const data = await listMyCoupons();
-      setCoupons(data);
-    } catch (err) {
-      setErrorMessage(getFriendlyCouponsErrorMessage(err));
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      try {
+        const data = await listMyCoupons();
+        setCoupons(data);
+        hasLoadedRef.current = true;
+      } catch (err) {
+        setErrorMessage(getFriendlyCouponsErrorMessage(err));
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    []
+  );
 
-  useEffect(() => {
-    fetchCoupons();
-  }, [fetchCoupons]);
+  useFocusEffect(
+    useCallback(() => {
+      void fetchCoupons({ silent: hasLoadedRef.current });
+    }, [fetchCoupons])
+  );
 
   const groupedCoupons = useMemo(() => {
     const groups: Record<CouponTab, Coupon[]> = {
@@ -180,7 +188,7 @@ export default function MyCouponsScreen() {
         data={!loading && !errorMessage ? visibleCoupons : []}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContainer}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={renderHeader()}
         ListEmptyComponent={renderEmptyOrStatus}
         ItemSeparatorComponent={() => <View style={styles.verticalGap} />}
         refreshControl={

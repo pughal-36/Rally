@@ -33,6 +33,7 @@ export default function HomeFeedScreen() {
   const router = useRouter();
 
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [knownCategories, setKnownCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [selectedCategory, setSelectedCategory] = useState<string>(ALL_CATEGORY);
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
@@ -64,6 +65,15 @@ export default function HomeFeedScreen() {
           query: debouncedQuery || undefined,
         });
         setEvents(data);
+        setKnownCategories((prev) => {
+          const set = new Set<string>(prev);
+          for (const event of data) {
+            if (event.category) {
+              set.add(event.category);
+            }
+          }
+          return Array.from(set);
+        });
       } catch (err) {
         setErrorMessage(getFriendlyEventsErrorMessage(err));
       } finally {
@@ -83,15 +93,7 @@ export default function HomeFeedScreen() {
     [events]
   );
 
-  const categories = useMemo(() => {
-    const set = new Set<string>(DEFAULT_CATEGORIES);
-    for (const event of events) {
-      if (event.category) {
-        set.add(event.category);
-      }
-    }
-    return Array.from(set);
-  }, [events]);
+  const categories = knownCategories;
 
   const hasActiveFilters =
     selectedCategory !== ALL_CATEGORY || debouncedQuery.length > 0;
@@ -227,7 +229,7 @@ export default function HomeFeedScreen() {
         data={!loading && !errorMessage ? events : []}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContainer}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={renderHeader()}
         ListEmptyComponent={renderEmptyOrStatus}
         ItemSeparatorComponent={() => <View style={styles.verticalGap} />}
         refreshControl={

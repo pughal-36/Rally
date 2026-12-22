@@ -28,8 +28,8 @@ import { colors, fontSizes, radius, spacing } from '../../src/theme';
  */
 export default function EventDetailScreen() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id?: string }>();
-  const eventId = typeof id === 'string' ? id : '';
+  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const eventId = Array.isArray(id) ? id[0] ?? '' : id ?? '';
 
   const [event, setEvent] = useState<EventItem | null>(null);
   const [loading, setLoading] = useState(true);
