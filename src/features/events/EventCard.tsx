@@ -3,7 +3,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { EventItem } from '../../api/types';
 import { Badge, Card } from '../../components/ui';
-import { colors, fontSizes, radius, spacing } from '../../theme';
+import { colors, fontSizes, radius, spacing, typography } from '../../theme';
 import {
   formatDeadlineLabel,
   formatEventDate,
@@ -50,20 +50,28 @@ export function EventCard({ event, onPress, compact = false }: EventCardProps) {
               compact ? styles.compactPlaceholder : styles.placeholder,
               styles.placeholderBg,
             ]}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
           >
-            <Text style={styles.placeholderText} numberOfLines={1}>
-              {event.category.toUpperCase()}
-            </Text>
+            <View style={styles.placeholderOrbit} />
+            <View style={styles.placeholderTicket}>
+              <Text style={styles.placeholderKicker}>RALLY / EVENT NOTE</Text>
+              <View style={styles.placeholderRule} />
+              <Text style={styles.placeholderText} numberOfLines={1}>
+                {event.category.toUpperCase()}
+              </Text>
+            </View>
+            <View style={styles.placeholderAccent} />
           </View>
         )}
 
         <View style={styles.body}>
           <View style={styles.badgeRow}>
-            <Badge label={event.category} variant="primary" />
+            <Badge label={event.category} variant="neutral" />
             {closingSoon ? (
-              <Badge label="Closing soon" variant="warning" />
+              <Badge label="Closing soon" variant="accent" />
             ) : null}
-            {closed ? <Badge label="Closed" variant="danger" /> : null}
+            {closed ? <Badge label="Closed" variant="error" /> : null}
           </View>
 
           <Text style={styles.title} numberOfLines={2}>
@@ -114,6 +122,7 @@ const styles = StyleSheet.create({
   card: {
     overflow: 'hidden',
     padding: 0,
+    borderRadius: radius.lg,
   },
   banner: {
     width: '100%',
@@ -127,26 +136,65 @@ const styles = StyleSheet.create({
   },
   placeholder: {
     width: '100%',
-    height: 72,
+    height: 144,
     justifyContent: 'center',
-    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    overflow: 'hidden',
   },
   compactPlaceholder: {
     width: '100%',
-    height: 52,
+    height: 96,
     justifyContent: 'center',
-    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    overflow: 'hidden',
   },
   placeholderBg: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceMuted,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  placeholderText: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
+  placeholderOrbit: {
+    position: 'absolute',
+    width: 124,
+    height: 124,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  placeholderTicket: {
+    width: 168,
+    minHeight: 76,
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.ink,
+    backgroundColor: colors.surface,
+    transform: [{ rotate: '-3deg' }],
+  },
+  placeholderKicker: {
+    color: colors.accent,
+    fontSize: 8,
+    fontWeight: '600',
     letterSpacing: 1,
-    color: colors.primary,
+  },
+  placeholderRule: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginVertical: spacing.xs,
+  },
+  placeholderText: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.lg,
+  },
+  placeholderAccent: {
+    position: 'absolute',
+    right: '22%',
+    top: '25%',
+    width: 9,
+    height: 9,
+    borderRadius: radius.full,
+    backgroundColor: colors.accent,
   },
   body: {
     padding: spacing.md,
@@ -159,13 +207,14 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   title: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.subtitle,
+    lineHeight: typography.lineHeight.heading,
   },
   description: {
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    color: colors.textSecondary,
     lineHeight: fontSizes.sm * 1.4,
   },
   metaGroup: {
@@ -173,14 +222,16 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   metaText: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    color: colors.textSecondary,
+    fontFamily: typography.fontFamily.mono,
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSizes.xs,
   },
   deadlineText: {
     marginTop: spacing.xs,
     fontSize: fontSizes.xs,
     fontWeight: '600',
-    color: colors.primary,
+    color: colors.ink,
     borderRadius: radius.sm,
   },
   deadlineUrgent: {
