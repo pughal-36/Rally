@@ -51,6 +51,7 @@ export const radius = {
   sm: radii.sm,
   md: radii.md,
   lg: radii.lg,
+  xl: radii.xl,
   full: radii.pill,
 };
 

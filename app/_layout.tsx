@@ -1,15 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Alert } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 
 import { AppError, getSession, syncReminders } from '../src/api';
+import { Screen } from '../src/components/ui';
 import type { Student } from '../src/api/types';
 
 type SessionState =
@@ -89,35 +83,20 @@ export default function RootLayout() {
   }, [loadSession, router, routeGroup, sessionState]);
 
   if (sessionState.status === 'loading') {
-    return (
-      <View style={styles.state}>
-        <ActivityIndicator />
-        <Text>Checking your account...</Text>
-      </View>
-    );
+    return <Screen state="loading" stateMessage="Checking your account…" />;
   }
 
   if (sessionState.status === 'error') {
     return (
-      <View style={styles.state}>
-        <Text>{sessionState.message}</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => void loadSession(true, true)}
-        >
-          <Text>Try again</Text>
-        </Pressable>
-      </View>
+      <Screen
+        state="error"
+        stateTitle="We couldn’t check your account"
+        stateMessage={sessionState.message}
+        actionLabel="Try again"
+        onAction={() => void loadSession(true, true)}
+      />
     );
   }
 
   return <Stack screenOptions={{ headerShown: false }} />;
 }
-
-const styles = StyleSheet.create({
-  state: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

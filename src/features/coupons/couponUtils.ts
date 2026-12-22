@@ -1,38 +1,33 @@
 import type { Coupon } from '../../api/types';
 
+export type CouponStatus = Coupon['status'];
 export type CouponTab = 'active' | 'used' | 'expired';
 
-/**
- * Determines the effective tab/status of a coupon.
- * Per `specs/member3-coupons.md`, a coupon is considered expired if
- * `offer.validUntil` is in the past even when `status` is still `issued`.
- */
+export function getCouponStatus(
+  coupon: Coupon,
+  now: number = Date.now()
+): CouponStatus {
+  if (
+    coupon.status === 'issued' &&
+    Date.parse(coupon.offer.validUntil) <= now
+  ) {
+    return 'expired';
+  }
+  return coupon.status;
+}
+
 export function getEffectiveCouponStatus(
   coupon: Coupon,
   now: number = Date.now()
 ): CouponTab {
-  if (coupon.status === 'redeemed') {
-    return 'used';
-  }
-  if (coupon.status === 'expired') {
-    return 'expired';
-  }
-
-  const validUntilMs = Date.parse(coupon.offer.validUntil);
-  if (Number.isFinite(validUntilMs) && validUntilMs <= now) {
-    return 'expired';
-  }
-  return 'active';
+  const status = getCouponStatus(coupon, now);
+  if (status === 'redeemed') return 'used';
+  return status === 'expired' ? 'expired' : 'active';
 }
 
-/**
- * Formats an ISO timestamp as a short readable date (e.g. "Dec 31, 2026").
- */
 export function formatShortDate(isoString: string): string | null {
   const timestamp = Date.parse(isoString);
-  if (!Number.isFinite(timestamp)) {
-    return null;
-  }
+  if (!Number.isFinite(timestamp)) return null;
   return new Date(timestamp).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -40,9 +35,10 @@ export function formatShortDate(isoString: string): string | null {
   });
 }
 
-/**
- * Builds a concise validity or redemption label for a coupon card.
- */
+export function formatCouponDate(isoString: string): string {
+  return formatShortDate(isoString) ?? 'Date unavailable';
+}
+
 export function formatCouponValidityLabel(
   coupon: Coupon,
   now: number = Date.now()
@@ -64,10 +60,6 @@ export function formatCouponValidityLabel(
   return expiryDate ? `Valid until ${expiryDate}` : 'Validity TBA';
 }
 
-/**
- * Maps `AppError.code` values from `specs/data-contract.md` to friendly messages.
- * Never exposes raw backend or exception strings to the user.
- */
 export function getFriendlyCouponsErrorMessage(error: unknown): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error

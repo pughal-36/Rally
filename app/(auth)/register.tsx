@@ -11,7 +11,13 @@ import { useRouter } from 'expo-router';
 
 import { AppError, registerStudent } from '../../src/api';
 import type { RegisterInput } from '../../src/api/types';
-import { Button, Card, Screen, TextField } from '../../src/components/ui';
+import {
+  Button,
+  Card,
+  Screen,
+  SelectField,
+  TextField,
+} from '../../src/components/ui';
 import { colors, spacing, typography } from '../../src/theme';
 
 type FormValues = Omit<RegisterInput, 'college' | 'year'> & {
@@ -32,6 +38,20 @@ const initialValues: FormValues = {
   password: '',
   confirmPassword: '',
 };
+
+const departments = [
+  'Computer Science and Engineering',
+  'Information Technology',
+  'Electronics and Communication',
+  'Electrical Engineering',
+  'Mechanical Engineering',
+  'Civil Engineering',
+  'Business Administration',
+  'Arts and Humanities',
+  'Other (enter your own)',
+];
+
+const OTHER_DEPARTMENT = 'Other (enter your own)';
 
 function validate(values: FormValues): FormErrors {
   const errors: FormErrors = {};
@@ -63,6 +83,7 @@ export default function RegisterScreen() {
   const router = useRouter();
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<FormErrors>({});
+  const [customDepartment, setCustomDepartment] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
@@ -182,16 +203,45 @@ export default function RegisterScreen() {
               onBlur={() => validateField('email')}
               error={errors.email}
             />
-            <TextField
-              label="Department"
-              placeholder="e.g. Computer Science"
-              autoCapitalize="words"
-              returnKeyType="next"
-              value={values.department}
-              onChangeText={(value) => updateField('department', value)}
-              onBlur={() => validateField('department')}
-              error={errors.department}
-            />
+            {customDepartment ? (
+              <>
+                <TextField
+                  label="Department"
+                  placeholder="Enter your department"
+                  autoCapitalize="words"
+                  returnKeyType="next"
+                  value={values.department}
+                  onChangeText={(value) => updateField('department', value)}
+                  onBlur={() => validateField('department')}
+                  error={errors.department}
+                />
+                <Button
+                  label="Choose a listed department"
+                  variant="text"
+                  onPress={() => {
+                    setCustomDepartment(false);
+                    updateField('department', '');
+                  }}
+                  style={styles.departmentBack}
+                />
+              </>
+            ) : (
+              <SelectField
+                label="Department"
+                placeholder="Choose your department"
+                value={values.department}
+                options={departments}
+                error={errors.department}
+                onChange={(value) => {
+                  if (value === OTHER_DEPARTMENT) {
+                    setCustomDepartment(true);
+                    updateField('department', '');
+                  } else {
+                    updateField('department', value);
+                  }
+                }}
+              />
+            )}
             <TextField
               label="Year of study"
               placeholder="1 to 4"
@@ -319,6 +369,10 @@ const styles = StyleSheet.create({
   },
   submitButton: {
     marginTop: spacing.xs,
+  },
+  departmentBack: {
+    alignSelf: 'flex-start',
+    marginTop: -spacing.xs,
   },
   bottomLink: {
     flexDirection: 'row',
