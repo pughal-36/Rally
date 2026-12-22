@@ -3,29 +3,32 @@ import type { StyleProp, ViewStyle } from 'react-native';
 
 import type { Coupon } from '../../api/types';
 import { Badge, Card } from '../../components/ui';
-import { getCouponStatus, formatCouponDate } from './couponUtils';
+import {
+  formatCouponValidityLabel,
+  getEffectiveCouponStatus,
+} from './couponUtils';
 import { colors, fontSizes, radius, spacing, typography } from '../../theme';
 
 type CouponCardProps = {
   coupon: Coupon;
-  onPress: () => void;
+  onPress: (coupon: Coupon) => void;
   style?: StyleProp<ViewStyle>;
 };
 
 const statusLabel = {
-  issued: 'Ready to use',
-  redeemed: 'Used',
+  active: 'Ready to use',
+  used: 'Used',
   expired: 'Expired',
 } as const;
 
 export function CouponCard({ coupon, onPress, style }: CouponCardProps) {
-  const status = getCouponStatus(coupon);
+  const status = getEffectiveCouponStatus(coupon);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${coupon.offer.partnerName}, ${coupon.offer.discountText}, ${statusLabel[status]}`}
-      onPress={onPress}
+      onPress={() => onPress(coupon)}
       style={({ pressed }) => [pressed && styles.pressed, style]}
     >
       <Card style={styles.card}>
@@ -44,14 +47,14 @@ export function CouponCard({ coupon, onPress, style }: CouponCardProps) {
               {coupon.eventTitle}
             </Text>
             <Text style={styles.validUntil}>
-              UNTIL {formatCouponDate(coupon.offer.validUntil).toUpperCase()}
+              {formatCouponValidityLabel(coupon).toUpperCase()}
             </Text>
           </View>
           <Badge
             variant={
-              status === 'issued'
+              status === 'active'
                 ? 'accent'
-                : status === 'redeemed'
+                : status === 'used'
                   ? 'neutral'
                   : 'error'
             }
