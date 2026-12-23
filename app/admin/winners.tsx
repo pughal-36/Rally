@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
@@ -11,15 +10,12 @@ import { useRouter } from 'expo-router';
 import {
   AppError,
   declareWinners,
-  getSession,
   listEvents,
   listOffersForEvent,
-  type DeclareWinnersResult,
-  type EventItem,
-  type Offer,
 } from '../../src/api';
+import type { EventItem, Offer, WinnerInput } from '../../src/api/types';
 import { Badge, Button, Card, Screen, TextField } from '../../src/components/ui';
-import { colors, fontSizes, radius, spacing } from '../../src/theme';
+import { colors, fontSizes, radius, spacing, typography } from '../../src/theme';
 
 type WinnerRow = {
   id: string;
@@ -27,532 +23,517 @@ type WinnerRow = {
   position: string;
 };
 
-function getAdminErrorMessage(error: unknown): string {
-  if (error instanceof AppError) {
-    switch (error.code) {
-      case 'NOT_ADMIN':
-        return 'Only organizers with admin access can declare winners.';
-      case 'NETWORK':
-        return 'Unable to connect right now. Check your internet connection and try again.';
-      default:
-        return error.message || 'Could not declare winners. Please try again.';
-    }
-  }
-  return 'Could not declare winners. Please try again.';
-}
+const initialRows: WinnerRow[] = [{ id: 'winner-1', rollNo: '', position: '1' }];
 
-/**
- * Admin Declare Winners screen (`app/admin/winners.tsx`).
- * Lets admins pick an event, pick an offer, enter winner roll numbers, and issue coupons.
- */
 export default function DeclareWinnersScreen() {
   const router = useRouter();
-
-  const [checkingAccess, setCheckingAccess] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [selectedEventId, setSelectedEventId] = useState<string>('');
+  const [selectedEvent, setSelectedEvent] = useState<EventItem | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
-  const [selectedOfferId, setSelectedOfferId] = useState<string>('');
+  const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
+  const [rows, setRows] = useState<WinnerRow[]>(initialRows);
+  const [loadingEvents, setLoadingEvents] = useState(true);
   const [loadingOffers, setLoadingOffers] = useState(false);
-
-  const [rows, setRows] = useState<WinnerRow[]>([
-    { id: 'row-1', rollNo: '', position: '1' },
-  ]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [result, setResult] = useState<DeclareWinnersResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [offerError, setOfferError] = useState('');
+  const [resultMessage, setResultMessage] = useState('');
+  const [unknownRollNos, setUnknownRollNos] = useState<string[]>([]);
 
-  const loadInitialData = useCallback(async () => {
-    setCheckingAccess(true);
-    setLoadError(null);
+  const loadEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    setErrorMessage('');
     try {
-      const student = await getSession();
-      if (!student || student.role !== 'admin') {
-        setIsAdmin(false);
-        return;
-      }
-      setIsAdmin(true);
-      const eventList = await listEvents();
-      setEvents(eventList);
-      if (eventList.length > 0) {
-        setSelectedEventId(eventList[0].id);
-      }
+      setEvents(await listEvents());
     } catch (error) {
-      setLoadError(getAdminErrorMessage(error));
+      setErrorMessage(
+        error instanceof AppError
+          ? error.message
+          : 'We could not load events. Please try again.'
+      );
     } finally {
-      setCheckingAccess(false);
+      setLoadingEvents(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadInitialData();
-  }, [loadInitialData]);
+    void loadEvents();
+  }, [loadEvents]);
 
-  useEffect(() => {
-    if (!isAdmin || !selectedEventId) {
-      setOffers([]);
-      setSelectedOfferId('');
-      return;
+  const selectEvent = async (event: EventItem) => {
+    setSelectedEvent(event);
+    setSelectedOffer(null);
+    setOffers([]);
+    setOfferError('');
+    setResultMessage('');
+    setUnknownRollNos([]);
+    setLoadingOffers(true);
+    try {
+      setOffers(await listOffersForEvent(event.id));
+    } catch (error) {
+      setOfferError(
+        error instanceof AppError
+          ? error.message
+          : 'We could not load offers for this event.'
+      );
+    } finally {
+      setLoadingOffers(false);
     }
+  };
 
-    let cancelled = false;
-    const loadOffers = async () => {
-      setLoadingOffers(true);
-      setSubmitError(null);
-      try {
-        const list = await listOffersForEvent(selectedEventId);
-        if (cancelled) {
-          return;
-        }
-        setOffers(list);
-        setSelectedOfferId(list[0]?.id ?? '');
-      } catch (error) {
-        if (!cancelled) {
-          setSubmitError(getAdminErrorMessage(error));
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingOffers(false);
-        }
-      }
-    };
+  const updateRow = (id: string, patch: Partial<WinnerRow>) => {
+    setRows((current) =>
+      current.map((row) => (row.id === id ? { ...row, ...patch } : row))
+    );
+    setErrorMessage('');
+    setResultMessage('');
+  };
 
-    void loadOffers();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAdmin, selectedEventId]);
-
-  const handleAddRow = () => {
-    setRows((prev) => [
-      ...prev,
+  const addRow = () => {
+    setRows((current) => [
+      ...current,
       {
-        id: `row-${Date.now()}-${prev.length + 1}`,
+        id: `winner-${Date.now()}-${current.length}`,
         rollNo: '',
-        position: String(prev.length + 1),
+        position: String(current.length + 1),
       },
     ]);
   };
 
-  const handleRemoveRow = (id: string) => {
-    setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev));
-  };
-
-  const handleUpdateRow = (
-    id: string,
-    field: 'rollNo' | 'position',
-    value: string
-  ) => {
-    setRows((prev) =>
-      prev.map((row) =>
-        row.id === id
-          ? {
-              ...row,
-              [field]: field === 'rollNo' ? value.toUpperCase() : value,
-            }
-          : row
-      )
-    );
-    if (submitError) {
-      setSubmitError(null);
-    }
-    if (result) {
-      setResult(null);
-    }
-  };
-
-  const handleSubmit = async () => {
-    setSubmitError(null);
-    setResult(null);
-
-    if (!selectedEventId) {
-      setSubmitError('Please select an event.');
+  const submit = async () => {
+    if (!selectedEvent || !selectedOffer) {
+      setErrorMessage('Choose an event and an offer before continuing.');
       return;
     }
-    if (!selectedOfferId) {
-      setSubmitError('Please select an offer for this event.');
-      return;
+    const winners: WinnerInput[] = [];
+    for (const row of rows) {
+      const position = Number(row.position);
+      if (!row.rollNo.trim() || !Number.isInteger(position) || position < 1) {
+        setErrorMessage('Enter a roll number and a valid position for each winner.');
+        return;
+      }
+      winners.push({ rollNo: row.rollNo.trim().toUpperCase(), position });
     }
-
-    const parsedWinners = rows
-      .map((row) => ({
-        rollNo: row.rollNo.trim().toUpperCase(),
-        position: Number.parseInt(row.position, 10),
-      }))
-      .filter((row) => row.rollNo.length > 0);
-
-    if (parsedWinners.length === 0) {
-      setSubmitError('Enter at least one winner roll number.');
-      return;
-    }
-
-    if (
-      parsedWinners.some(
-        (winner) => !Number.isFinite(winner.position) || winner.position < 1
-      )
-    ) {
-      setSubmitError('Every winner needs a valid position (1 or higher).');
-      return;
-    }
-
     setSubmitting(true);
+    setErrorMessage('');
+    setResultMessage('');
+    setUnknownRollNos([]);
     try {
-      const response = await declareWinners(
-        selectedEventId,
-        selectedOfferId,
-        parsedWinners
+      const result = await declareWinners(
+        selectedEvent.id,
+        selectedOffer.id,
+        winners
       );
-      setResult(response);
+      setResultMessage(
+        `${result.issued} coupon${result.issued === 1 ? '' : 's'} issued.`
+      );
+      setUnknownRollNos(result.unknownRollNos);
     } catch (error) {
-      setSubmitError(getAdminErrorMessage(error));
+      setErrorMessage(
+        error instanceof AppError
+          ? error.message
+          : 'We could not declare winners. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (checkingAccess) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.stateTitle}>Checking organizer access...</Text>
-        </View>
-      </Screen>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Could not load winner setup</Text>
-          <Text style={styles.stateSubtitle}>{loadError}</Text>
-          <Button title="Try again" onPress={() => void loadInitialData()} />
-        </View>
-      </Screen>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Admin access required</Text>
-          <Text style={styles.stateSubtitle}>
-            Only event organizers can declare winners and issue coupons.
-          </Text>
-          <Button title="Back" onPress={() => router.back()} />
-        </View>
-      </Screen>
-    );
-  }
-
   return (
-    <Screen scroll contentContainerStyle={styles.container}>
-      <View style={styles.topRow}>
-        <Button
-          title="Back"
-          variant="secondary"
-          onPress={() => router.back()}
-          style={styles.backButton}
-        />
-        <Badge label="Admin" variant="primary" />
+    <Screen contentStyle={styles.content}>
+      <View style={styles.topBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to coupons"
+          onPress={() => router.replace('/coupons')}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.backArrow}>‹</Text>
+        </Pressable>
+        <Badge variant="accent">ORGANIZER</Badge>
       </View>
 
-      <View style={styles.header}>
-        <Text style={styles.title}>Declare winners</Text>
-        <Text style={styles.subtitle}>
-          Select an event and offer, then enter winning student roll numbers.
-        </Text>
-      </View>
+      <Text style={styles.kicker}>A MOMENT TO CELEBRATE</Text>
+      <Text style={styles.title}>Declare the winners.</Text>
+      <Text style={styles.intro}>
+        Choose the event, select an offer, then add each winning student.
+      </Text>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>1. Select event</Text>
-        {events.length === 0 ? (
-          <Card>
-            <Text style={styles.emptyText}>No events available yet.</Text>
-          </Card>
-        ) : (
-          <View style={styles.optionList}>
-            {events.map((event) => {
-              const selected = event.id === selectedEventId;
-              return (
-                <Pressable
-                  key={event.id}
-                  onPress={() => setSelectedEventId(event.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.optionChip,
-                    selected && styles.optionChipSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      selected && styles.optionTextSelected,
-                    ]}
-                  >
-                    {event.title}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>2. Select coupon offer</Text>
-        {loadingOffers ? (
-          <ActivityIndicator size="small" color={colors.primary} />
-        ) : offers.length === 0 ? (
-          <Card>
-            <Text style={styles.emptyText}>
-              No coupon offers are attached to this event.
-            </Text>
-          </Card>
-        ) : (
-          <View style={styles.optionList}>
-            {offers.map((offer) => {
-              const selected = offer.id === selectedOfferId;
-              return (
-                <Pressable
-                  key={offer.id}
-                  onPress={() => setSelectedOfferId(offer.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.optionChip,
-                    selected && styles.optionChipSelected,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      selected && styles.optionTextSelected,
-                    ]}
-                  >
-                    {offer.partnerName} — {offer.discountText} ({offer.title})
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>3. Winner roll numbers</Text>
-        {rows.map((row, index) => (
-          <Card key={row.id} style={styles.rowCard}>
-            <View style={styles.rowHeader}>
-              <Text style={styles.rowTitle}>Winner #{index + 1}</Text>
-              {rows.length > 1 ? (
-                <Pressable
-                  onPress={() => handleRemoveRow(row.id)}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.removeText}>Remove</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <View style={styles.rowInputs}>
-              <TextField
-                label="Roll number"
-                value={row.rollNo}
-                onChangeText={(text) => handleUpdateRow(row.id, 'rollNo', text)}
-                placeholder="e.g. 22CS104"
-                autoCapitalize="characters"
-                autoCorrect={false}
-                containerStyle={styles.rollInput}
-              />
-              <TextField
-                label="Position"
-                value={row.position}
-                onChangeText={(text) =>
-                  handleUpdateRow(row.id, 'position', text)
-                }
-                keyboardType="number-pad"
-                placeholder="1"
-                containerStyle={styles.posInput}
-              />
-            </View>
-          </Card>
-        ))}
-
-        <Button
-          title="Add another winner"
-          variant="secondary"
-          onPress={handleAddRow}
-          disabled={submitting}
-        />
-      </View>
-
-      {submitError ? (
-        <Card style={styles.errorBanner}>
-          <Text style={styles.errorText}>{submitError}</Text>
+      <SectionHeading number="01" title="Choose an event" />
+      {loadingEvents ? (
+        <Card style={styles.stateCard}>
+          <Text style={styles.stateText}>Loading campus events…</Text>
         </Card>
+      ) : errorMessage && events.length === 0 ? (
+        <Card style={styles.stateCard}>
+          <Text style={styles.error}>{errorMessage}</Text>
+          <Button
+            label="Try again"
+            variant="secondary"
+            onPress={() => void loadEvents()}
+          />
+        </Card>
+      ) : events.length === 0 ? (
+        <Card style={styles.stateCard}>
+          <Text style={styles.stateText}>No events are available yet.</Text>
+        </Card>
+      ) : (
+        <View style={styles.choiceList}>
+          {events.map((event) => {
+            const selected = selectedEvent?.id === event.id;
+            return (
+              <Pressable
+                key={event.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => void selectEvent(event)}
+                style={[
+                  styles.choice,
+                  selected && styles.selectedChoice,
+                ]}
+              >
+                <View style={styles.choiceCopy}>
+                  <Text style={styles.choiceTitle}>{event.title}</Text>
+                  <Text style={styles.choiceMeta}>{event.category}</Text>
+                </View>
+                <View style={[styles.radio, selected && styles.radioSelected]} />
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      {selectedEvent ? (
+        <>
+          <SectionHeading number="02" title="Choose an offer" />
+          {loadingOffers ? (
+            <Card style={styles.stateCard}>
+              <Text style={styles.stateText}>Finding the offers…</Text>
+            </Card>
+          ) : offerError ? (
+            <Text style={styles.error}>{offerError}</Text>
+          ) : offers.length === 0 ? (
+            <Card style={styles.stateCard}>
+              <Text style={styles.stateText}>
+                There are no offers for this event yet.
+              </Text>
+            </Card>
+          ) : (
+            <View style={styles.choiceList}>
+              {offers.map((offer) => {
+                const selected = selectedOffer?.id === offer.id;
+                return (
+                  <Pressable
+                    key={offer.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      setSelectedOffer(offer);
+                      setErrorMessage('');
+                    }}
+                    style={[
+                      styles.choice,
+                      selected && styles.selectedChoice,
+                    ]}
+                  >
+                    <View style={styles.choiceCopy}>
+                      <Text style={styles.choiceTitle}>{offer.title}</Text>
+                      <Text style={styles.choiceMeta}>
+                        {offer.partnerName} · {offer.discountText}
+                      </Text>
+                    </View>
+                    <View style={[styles.radio, selected && styles.radioSelected]} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </>
       ) : null}
 
-      {result ? (
-        <Card style={styles.successBanner}>
-          <Text style={styles.successTitle}>
-            Issued {result.issued} coupon{result.issued === 1 ? '' : 's'}.
-          </Text>
-          {result.unknownRollNos.length > 0 ? (
-            <Text style={styles.warningText}>
-              Unknown roll numbers: {result.unknownRollNos.join(', ')}
+      {selectedOffer ? (
+        <>
+          <SectionHeading number="03" title="Add winners" />
+          <View style={styles.rows}>
+            {rows.map((row, index) => (
+              <Card key={row.id} style={styles.winnerCard}>
+                <View style={styles.rowHeader}>
+                  <Text style={styles.rowNumber}>
+                    WINNER {String(index + 1).padStart(2, '0')}
+                  </Text>
+                  {rows.length > 1 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove winner ${index + 1}`}
+                      onPress={() =>
+                        setRows((current) =>
+                          current.filter((item) => item.id !== row.id)
+                        )
+                      }
+                    >
+                      <Text style={styles.removeText}>REMOVE</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <View style={styles.rowFields}>
+                  <View style={styles.rollField}>
+                    <TextField
+                      label="Roll number"
+                      placeholder="e.g. 24CSE102"
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      value={row.rollNo}
+                      onChangeText={(value) =>
+                        updateRow(row.id, { rollNo: value.toUpperCase() })
+                      }
+                    />
+                  </View>
+                  <View style={styles.positionField}>
+                    <TextField
+                      label="Position"
+                      keyboardType="number-pad"
+                      value={row.position}
+                      onChangeText={(value) =>
+                        updateRow(row.id, { position: value })
+                      }
+                    />
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </View>
+          <Button
+            label="Add another winner"
+            variant="secondary"
+            onPress={addRow}
+            style={styles.addButton}
+          />
+        </>
+      ) : null}
+
+      {errorMessage && events.length > 0 ? (
+        <Text style={styles.error}>{errorMessage}</Text>
+      ) : null}
+      {resultMessage ? (
+        <Card style={styles.resultCard}>
+          <Text style={styles.resultTitle}>{resultMessage}</Text>
+          {unknownRollNos.length > 0 ? (
+            <Text style={styles.resultCopy}>
+              We could not match: {unknownRollNos.join(', ')}
             </Text>
           ) : (
-            <Text style={styles.successSubtitle}>
-              All roll numbers were matched and received their QR coupon.
+            <Text style={styles.resultCopy}>
+              Winners can now find their rewards in My Coupons.
             </Text>
           )}
         </Card>
       ) : null}
-
       <Button
-        title="Issue winner coupons"
+        label="Issue winning coupons"
         loading={submitting}
-        onPress={() => void handleSubmit()}
+        disabled={submitting || !selectedOffer}
+        onPress={() => void submit()}
+        style={styles.submitButton}
       />
     </Screen>
   );
 }
 
+function SectionHeading({ number, title }: { number: string; title: string }) {
+  return (
+    <View style={styles.sectionHeading}>
+      <Text style={styles.sectionNumber}>{number}</Text>
+      <Text style={styles.sectionTitle}>{title}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    gap: spacing.lg,
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxxl,
   },
-  topRow: {
+  topBar: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: spacing.xl,
   },
   backButton: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  header: {
-    gap: spacing.xs,
+  backArrow: {
+    color: colors.ink,
+    fontSize: 28,
+    lineHeight: 32,
+    marginTop: -4,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  kicker: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.2,
   },
   title: {
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.text,
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.display,
+    lineHeight: typography.lineHeight.display,
+    marginTop: spacing.xs,
   },
-  subtitle: {
+  intro: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xl,
   },
-  section: {
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
     gap: spacing.sm,
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm,
+  },
+  sectionNumber: {
+    color: colors.accent,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: 9,
+    fontVariant: ['tabular-nums'],
   },
   sectionTitle: {
-    fontSize: fontSizes.md,
-    fontWeight: '700',
-    color: colors.text,
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.lg,
   },
-  optionList: {
+  choiceList: {
     gap: spacing.xs,
   },
-  optionChip: {
-    paddingVertical: spacing.sm,
+  choice: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  optionChipSelected: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primary,
+  selectedChoice: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
   },
-  optionText: {
+  choiceCopy: {
+    flex: 1,
+    gap: spacing.xxs,
+  },
+  choiceTitle: {
+    color: colors.ink,
     fontSize: fontSizes.sm,
     fontWeight: '600',
-    color: colors.text,
   },
-  optionTextSelected: {
-    color: colors.primaryText,
+  choiceMeta: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
   },
-  emptyText: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
+  radio: {
+    width: 18,
+    height: 18,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.textMuted,
   },
-  rowCard: {
+  radioSelected: {
+    borderWidth: 5,
+    borderColor: colors.accent,
+    backgroundColor: colors.surface,
+  },
+  stateCard: {
+    alignItems: 'center',
+    padding: spacing.md,
+  },
+  stateText: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    textAlign: 'center',
+  },
+  rows: {
     gap: spacing.sm,
+  },
+  winnerCard: {
+    gap: spacing.md,
+    padding: spacing.md,
   },
   rowHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  rowTitle: {
-    fontSize: fontSizes.sm,
-    fontWeight: '700',
-    color: colors.text,
+  rowNumber: {
+    color: colors.accent,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: 9,
+    letterSpacing: 0.8,
   },
   removeText: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
     color: colors.danger,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 0.7,
   },
-  rowInputs: {
+  rowFields: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: spacing.sm,
   },
-  rollInput: {
-    flex: 2,
-  },
-  posInput: {
+  rollField: {
     flex: 1,
   },
-  errorBanner: {
-    borderColor: colors.danger,
+  positionField: {
+    width: 92,
   },
-  errorText: {
-    fontSize: fontSizes.sm,
-    fontWeight: '600',
+  addButton: {
+    marginTop: spacing.sm,
+  },
+  error: {
     color: colors.danger,
+    fontSize: fontSizes.xs,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.md,
   },
-  successBanner: {
-    borderColor: colors.success,
+  resultCard: {
     gap: spacing.xs,
+    marginTop: spacing.md,
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successSoft,
   },
-  successTitle: {
-    fontSize: fontSizes.md,
-    fontWeight: '700',
+  resultTitle: {
     color: colors.success,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
   },
-  successSubtitle: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
+  resultCopy: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    lineHeight: typography.lineHeight.body,
   },
-  warningText: {
-    fontSize: fontSizes.sm,
-    fontWeight: '600',
-    color: colors.warning,
-  },
-  stateBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  stateTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  stateSubtitle: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    textAlign: 'center',
+  submitButton: {
+    marginTop: spacing.xl,
   },
 });

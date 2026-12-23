@@ -1,77 +1,52 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import { Alert } from 'react-native';
 
-const FIRST_PROMPT_KEY = 'rally.notifications.permission-prompted.v1';
+import { syncReminders } from '../../api';
 
-export type PermissionCheckResult = {
-  granted: boolean;
-  status: string;
-  canAskAgain: boolean;
-};
+const HOME_PROMPT_KEY = 'rally.notifications.home-prompted.v1';
 
-/**
- * Checks current notification permission and requests it if not yet granted.
- */
-export async function requestNotificationPermission(): Promise<PermissionCheckResult> {
-  const existing = await Notifications.getPermissionsAsync();
-  if (existing.status === 'granted') {
-    return {
-      granted: true,
-      status: existing.status,
-      canAskAgain: existing.canAskAgain,
-    };
-  }
-
-  const requested = await Notifications.requestPermissionsAsync();
-  return {
-    granted: requested.status === 'granted',
-    status: requested.status,
-    canAskAgain: requested.canAskAgain,
-  };
+export async function hasNotificationPermission(): Promise<boolean> {
+  const permissions = await Notifications.getPermissionsAsync();
+  return permissions.granted;
 }
 
-/**
- * Politely requests notification permission once on the first Home visit.
- */
-export async function requestNotificationPermissionOnFirstVisit(): Promise<void> {
-  try {
-    const alreadyPrompted = await AsyncStorage.getItem(FIRST_PROMPT_KEY);
-    if (alreadyPrompted) {
-      return;
-    }
-    await AsyncStorage.setItem(FIRST_PROMPT_KEY, '1');
-    const result = await requestNotificationPermission();
-    if (result.granted) {
-      const { syncReminders } = await import('./scheduler');
-      await syncReminders();
-    }
-  } catch {
-    // Ignore permission check errors on initial launch so Home stays usable.
-  }
+export async function requestNotificationPermission(): Promise<boolean> {
+  if (await hasNotificationPermission()) return true;
+  const permissions = await Notifications.requestPermissionsAsync();
+  return permissions.granted;
 }
 
-/**
- * Subscribes to notification taps and forwards `data.eventId` to the handler.
- */
-export function subscribeToNotificationOpens(
-  onOpenEvent: (eventId: string) => void
-): () => void {
-  const subscription = Notifications.addNotificationResponseReceivedListener(
-    (response) => {
-      const data = response.notification.request.content.data;
-      if (
-        typeof data === 'object' &&
-        data !== null &&
-        'eventId' in data &&
-        typeof data.eventId === 'string' &&
-        data.eventId.length > 0
-      ) {
-        onOpenEvent(data.eventId);
-      }
-    }
+export async function promptOnFirstHomeVisit(): Promise<void> {
+  const alreadyPrompted = await AsyncStorage.getItem(HOME_PROMPT_KEY);
+  if (alreadyPrompted) return;
+
+  if (await hasNotificationPermission()) {
+    await AsyncStorage.setItem(HOME_PROMPT_KEY, '1');
+    return;
+  }
+
+  await AsyncStorage.setItem(HOME_PROMPT_KEY, '1');
+  Alert.alert(
+    'A gentle reminder?',
+    'Allow local reminders so you can keep up with campus events and deadlines.',
+    [
+      { text: 'Maybe later', style: 'cancel' },
+      {
+        text: 'Set reminders',
+        onPress: () => {
+          void requestNotificationPermission()
+            .then(async (granted) => {
+              if (granted) await syncReminders();
+            })
+            .catch(() => {
+              Alert.alert(
+                'Reminders unavailable',
+                'You can manage event reminders later in your settings.'
+              );
+            });
+        },
+      },
+    ]
   );
-
-  return () => {
-    subscription.remove();
-  };
 }

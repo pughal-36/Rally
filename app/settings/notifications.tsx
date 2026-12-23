@@ -1,81 +1,88 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from 'react-native';
-import * as Notifications from 'expo-notifications';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
 
 import {
   AppError,
   getNotificationPrefs,
   saveNotificationPrefs,
-  type NotificationPrefs,
-  type Slot,
+  syncReminders,
 } from '../../src/api';
+import type { NotificationPrefs, Slot } from '../../src/api/types';
 import { Button, Card, Screen } from '../../src/components/ui';
-import { requestNotificationPermission } from '../../src/features/notifications/permission';
-import { colors, fontSizes, spacing } from '../../src/theme';
+import {
+  hasNotificationPermission,
+  requestNotificationPermission,
+} from '../../src/features/notifications/permission';
+import { colors, fontSizes, radius, spacing, typography } from '../../src/theme';
 
-const SLOT_ITEMS: { key: Slot; label: string; time: string; description: string }[] = [
+type SettingsState =
+  | { status: 'loading' }
+  | {
+      status: 'ready';
+      prefs: NotificationPrefs;
+      permissionGranted: boolean;
+    }
+  | { status: 'error'; message: string };
+
+const slotRows: { slot: Slot; title: string; time: string; note: string }[] = [
   {
-    key: 'morning',
-    label: 'Morning',
-    time: '08:00 AM',
-    description: 'Events happening today',
+    slot: 'morning',
+    title: 'A fresh start',
+    time: '08:00',
+    note: 'Events happening today',
   },
   {
-    key: 'afternoon',
-    label: 'Afternoon',
-    time: '01:00 PM',
-    description: 'Events and deadlines today',
+    slot: 'afternoon',
+    title: 'A midday nudge',
+    time: '13:00',
+    note: 'Today’s events and deadlines',
   },
   {
-    key: 'evening',
-    label: 'Evening',
-    time: '06:00 PM',
-    description: 'Registrations closing within 24 hours',
+    slot: 'evening',
+    title: 'Before the day ends',
+    time: '18:00',
+    note: 'Registrations closing soon',
   },
   {
-    key: 'night',
-    label: 'Night',
-    time: '09:00 PM',
-    description: "Tomorrow's events and deadlines",
+    slot: 'night',
+    title: 'For tomorrow',
+    time: '21:00',
+    note: 'What’s coming up next',
   },
 ];
 
-function getFriendlySettingsError(error: unknown): string {
-  if (error instanceof AppError && error.code === 'NETWORK') {
-    return 'Unable to connect right now. Check your internet connection and try again.';
-  }
-  return 'Could not update your notification settings right now. Please try again.';
-}
-
-/**
- * Notification settings screen (`app/settings/notifications.tsx`).
- * Controls master toggle, daily reminder slots, and OS notification permission.
- */
 export default function NotificationSettingsScreen() {
-  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
-  const [permissionGranted, setPermissionGranted] = useState<boolean>(true);
-  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  const [state, setState] = useState<SettingsState>({ status: 'loading' });
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
+  const [checkingPermission, setCheckingPermission] = useState(false);
+  const [message, setMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
   const loadSettings = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+    setState({ status: 'loading' });
+    setErrorMessage('');
     try {
-      const [loadedPrefs, permission] = await Promise.all([
+      const [prefs, permissionGranted] = await Promise.all([
         getNotificationPrefs(),
-        Notifications.getPermissionsAsync(),
+        hasNotificationPermission(),
       ]);
-      setPrefs(loadedPrefs);
-      setPermissionGranted(permission.status === 'granted');
+      setState({ status: 'ready', prefs, permissionGranted });
     } catch (error) {
-      setLoadError(getFriendlySettingsError(error));
-    } finally {
-      setLoading(false);
+      setState({
+        status: 'error',
+        message:
+          error instanceof AppError
+            ? error.message
+            : 'We could not load your reminder settings. Please try again.',
+      });
     }
   }, []);
 
@@ -83,262 +90,386 @@ export default function NotificationSettingsScreen() {
     void loadSettings();
   }, [loadSettings]);
 
-  const persistPrefs = async (nextPrefs: NotificationPrefs) => {
-    const previous = prefs;
-    setPrefs(nextPrefs);
-    setSaving(true);
-    setStatusMessage(null);
+  const updatePrefs = (patch: Partial<NotificationPrefs>) => {
+    if (state.status !== 'ready') return;
+    setMessage('');
+    setErrorMessage('');
+    setState({
+      ...state,
+      prefs: { ...state.prefs, ...patch },
+    });
+  };
 
+  const toggleSlot = (slot: Slot, enabled: boolean) => {
+    if (state.status !== 'ready') return;
+    const slots = enabled
+      ? [...state.prefs.slots, slot]
+      : state.prefs.slots.filter((item) => item !== slot);
+    updatePrefs({ slots });
+  };
+
+  const toggleMaster = async (enabled: boolean) => {
+    if (state.status !== 'ready') return;
+    if (enabled && !state.permissionGranted) {
+      setCheckingPermission(true);
+      setErrorMessage('');
+      try {
+        const permissionGranted = await requestNotificationPermission();
+        if (!permissionGranted) {
+          setErrorMessage(
+            'Notifications are still turned off. You can enable them in your device settings.'
+          );
+          return;
+        }
+        setState({
+          status: 'ready',
+          prefs: { ...state.prefs, enabled: true },
+          permissionGranted: true,
+        });
+      } catch {
+        setErrorMessage(
+          'We could not request notification access. Please try again in a moment.'
+        );
+      } finally {
+        setCheckingPermission(false);
+      }
+      return;
+    }
+    updatePrefs({ enabled });
+  };
+
+  const save = async () => {
+    if (state.status !== 'ready') return;
+    setSaving(true);
+    setErrorMessage('');
+    setMessage('');
     try {
-      const saved = await saveNotificationPrefs(nextPrefs);
-      setPrefs(saved);
-      setStatusMessage({
-        type: 'success',
-        text: 'Reminder settings saved.',
-      });
+      const prefs = await saveNotificationPrefs(state.prefs);
+      setState({ ...state, prefs });
+      setMessage('Your reminder schedule is up to date.');
     } catch (error) {
-      setPrefs(previous);
-      setStatusMessage({
-        type: 'error',
-        text: getFriendlySettingsError(error),
-      });
+      setErrorMessage(
+        error instanceof AppError
+          ? error.message
+          : 'We could not save your settings. Please try again.'
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const handleToggleMaster = (enabled: boolean) => {
-    if (!prefs) {
-      return;
+  const enablePermission = async () => {
+    setCheckingPermission(true);
+    setErrorMessage('');
+    setMessage('');
+    try {
+      const permissionGranted = await requestNotificationPermission();
+      if (!permissionGranted) {
+        setErrorMessage(
+          'Permission was not granted. You can change this in your device settings.'
+        );
+        return;
+      }
+      const result = await syncReminders();
+      if (state.status === 'ready') {
+        setState({ ...state, permissionGranted: true });
+      }
+      setMessage(
+        result.scheduled > 0
+          ? `Notifications are ready. ${result.scheduled} reminders are scheduled.`
+          : 'Notifications are ready. New reminders will appear when there are events to share.'
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof AppError
+          ? error.message
+          : 'We could not turn on reminders. Please try again.'
+      );
+    } finally {
+      setCheckingPermission(false);
     }
-    void persistPrefs({ ...prefs, enabled });
   };
 
-  const handleToggleSlot = (slot: Slot, active: boolean) => {
-    if (!prefs) {
-      return;
-    }
-    const nextSlots = active
-      ? Array.from(new Set([...prefs.slots, slot]))
-      : prefs.slots.filter((item) => item !== slot);
-    void persistPrefs({ ...prefs, slots: nextSlots });
-  };
-
-  const handleRequestPermission = async () => {
-    const result = await requestNotificationPermission();
-    setPermissionGranted(result.granted);
-    if (!result.granted) {
-      setStatusMessage({
-        type: 'error',
-        text: 'Notifications are turned off in your phone settings.',
-      });
-    } else if (prefs) {
-      void persistPrefs(prefs);
-    }
-  };
-
-  if (loading) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.stateTitle}>Loading notification settings...</Text>
-        </View>
-      </Screen>
-    );
+  if (state.status === 'loading') {
+    return <Screen state="loading" stateMessage="Loading your reminders…" />;
   }
-
-  if (loadError || !prefs) {
+  if (state.status === 'error') {
     return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Could not load settings</Text>
-          <Text style={styles.stateSubtitle}>
-            {loadError ?? 'Please try again.'}
-          </Text>
-          <Button title="Try again" onPress={() => void loadSettings()} />
-        </View>
-      </Screen>
+      <Screen
+        state="error"
+        stateTitle="Settings unavailable"
+        stateMessage={state.message}
+        actionLabel="Try again"
+        onAction={() => void loadSettings()}
+      />
     );
   }
 
   return (
-    <Screen scroll contentContainerStyle={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Daily reminders</Text>
-        <Text style={styles.subtitle}>
-          Choose when Rally reminds you about campus events and deadlines.
-        </Text>
+    <Screen contentStyle={styles.content}>
+      <View style={styles.topBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          onPress={() => router.back()}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.backArrow}>‹</Text>
+        </Pressable>
+        <Text style={styles.topLabel}>A NOTE WHEN IT MATTERS</Text>
+        <View style={styles.topSpacer} />
       </View>
 
-      {!permissionGranted ? (
+      <Text style={styles.kicker}>YOUR DAILY RHYTHM</Text>
+      <Text style={styles.title}>A little heads-up.</Text>
+      <Text style={styles.intro}>
+        Choose when Rally can remind you about events and registration deadlines.
+      </Text>
+
+      {!state.permissionGranted ? (
         <Card style={styles.permissionCard}>
-          <Text style={styles.permissionTitle}>
-            Notifications are currently off
-          </Text>
-          <Text style={styles.permissionSubtitle}>
-            Allow notifications so Rally can alert you before registration closes.
+          <Text style={styles.permissionTitle}>Allow local reminders</Text>
+          <Text style={styles.permissionCopy}>
+            Rally uses on-device notifications only. You can change this anytime.
           </Text>
           <Button
-            title="Enable notifications"
-            onPress={() => void handleRequestPermission()}
+            label="Enable notifications"
+            loading={checkingPermission}
+            disabled={checkingPermission}
+            onPress={() => void enablePermission()}
+            style={styles.permissionButton}
           />
         </Card>
       ) : null}
 
-      {statusMessage ? (
-        <Card
-          style={[
-            styles.statusCard,
-            statusMessage.type === 'success'
-              ? styles.successCard
-              : styles.errorCard,
-          ]}
-        >
-          <Text
-            style={[
-              styles.statusText,
-              {
-                color:
-                  statusMessage.type === 'success'
-                    ? colors.success
-                    : colors.danger,
-              },
-            ]}
-          >
-            {statusMessage.text}
-          </Text>
-        </Card>
-      ) : null}
-
-      <Card style={styles.rowCard}>
-        <View style={styles.rowText}>
-          <Text style={styles.rowTitle}>Enable event reminders</Text>
-          <Text style={styles.rowSubtitle}>
-            Turn all scheduled reminders on or off
+      <Card style={styles.masterCard}>
+        <View style={styles.masterCopy}>
+          <Text style={styles.masterTitle}>Daily event reminders</Text>
+          <Text style={styles.masterSubtitle}>
+            {state.prefs.enabled ? 'Your chosen times are on.' : 'All reminders are paused.'}
           </Text>
         </View>
         <Switch
-          value={prefs.enabled}
-          onValueChange={handleToggleMaster}
-          disabled={saving}
-          trackColor={{ false: colors.border, true: colors.primary }}
+          accessibilityLabel="Enable daily event reminders"
+          value={state.prefs.enabled}
+          onValueChange={(enabled) => void toggleMaster(enabled)}
+          disabled={checkingPermission}
+          trackColor={{ false: colors.border, true: colors.accent }}
+          thumbColor={colors.surface}
         />
       </Card>
 
-      <View style={styles.slotsSection}>
-        <Text style={styles.sectionLabel}>Daily reminder times</Text>
-        {SLOT_ITEMS.map((item) => {
-          const isSlotOn = prefs.slots.includes(item.key);
+      <View style={styles.slotHeading}>
+        <Text style={styles.slotHeadingTitle}>Choose your moments</Text>
+        <Text style={styles.slotHeadingNote}>LOCAL TIME</Text>
+      </View>
+
+      <View style={styles.slotList}>
+        {slotRows.map(({ slot, title, time, note }) => {
+          const enabled = state.prefs.slots.includes(slot);
           return (
-            <Card key={item.key} style={styles.rowCard}>
-              <View style={styles.rowText}>
-                <Text style={styles.rowTitle}>
-                  {item.label} ({item.time})
-                </Text>
-                <Text style={styles.rowSubtitle}>{item.description}</Text>
+            <Card key={slot} style={styles.slotCard}>
+              <View style={styles.slotCopy}>
+                <View style={styles.slotTitleRow}>
+                  <Text style={styles.slotTitle}>{title}</Text>
+                  <Text style={styles.slotTime}>{time}</Text>
+                </View>
+                <Text style={styles.slotNote}>{note}</Text>
               </View>
               <Switch
-                value={isSlotOn}
-                onValueChange={(value) => handleToggleSlot(item.key, value)}
-                disabled={saving || !prefs.enabled}
-                trackColor={{ false: colors.border, true: colors.primary }}
+                accessibilityLabel={`${title} reminder at ${time}`}
+                value={enabled}
+                onValueChange={(value) => toggleSlot(slot, value)}
+                disabled={!state.prefs.enabled || checkingPermission}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor={colors.surface}
               />
             </Card>
           );
         })}
       </View>
+
+      {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
+      {message ? <Text style={styles.success}>{message}</Text> : null}
+      <Button
+        label="Save reminder settings"
+        loading={saving}
+        disabled={saving}
+        onPress={() => void save()}
+        style={styles.saveButton}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    gap: spacing.md,
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxxl,
   },
-  header: {
-    gap: spacing.xs,
+  topBar: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xl,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  backArrow: {
+    color: colors.ink,
+    fontSize: 28,
+    lineHeight: 32,
+    marginTop: -4,
+  },
+  topLabel: {
+    color: colors.textMuted,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.1,
+  },
+  topSpacer: {
+    width: 40,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  kicker: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.2,
   },
   title: {
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.text,
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.display,
+    lineHeight: typography.lineHeight.display,
+    marginTop: spacing.xs,
   },
-  subtitle: {
+  intro: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xl,
   },
   permissionCard: {
-    borderColor: colors.warning,
     gap: spacing.sm,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
   },
   permissionTitle: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
     fontSize: fontSizes.md,
-    fontWeight: '700',
-    color: colors.text,
   },
-  permissionSubtitle: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
+  permissionCopy: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    lineHeight: typography.lineHeight.body,
   },
-  statusCard: {
-    paddingVertical: spacing.sm,
+  permissionButton: {
+    marginTop: spacing.xs,
   },
-  successCard: {
-    borderColor: colors.success,
-  },
-  errorCard: {
-    borderColor: colors.danger,
-  },
-  statusText: {
-    fontSize: fontSizes.sm,
-    fontWeight: '600',
-  },
-  slotsSection: {
-    gap: spacing.sm,
-  },
-  sectionLabel: {
-    fontSize: fontSizes.sm,
-    fontWeight: '700',
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  rowCard: {
+  masterCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
   },
-  rowText: {
+  masterCopy: {
     flex: 1,
     gap: spacing.xs,
   },
-  rowTitle: {
-    fontSize: fontSizes.md,
+  masterTitle: {
+    color: colors.ink,
+    fontSize: fontSizes.sm,
     fontWeight: '600',
-    color: colors.text,
   },
-  rowSubtitle: {
+  masterSubtitle: {
+    color: colors.textSecondary,
     fontSize: fontSizes.xs,
-    color: colors.textMuted,
+    lineHeight: typography.lineHeight.compact,
   },
-  stateBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
+  slotHeading: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: spacing.xl,
+    marginBottom: spacing.sm,
+  },
+  slotHeadingTitle: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
+  },
+  slotHeadingNote: {
+    color: colors.textMuted,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: 8,
+    letterSpacing: 0.8,
+  },
+  slotList: {
     gap: spacing.sm,
   },
-  stateTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
+  slotCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
   },
-  stateSubtitle: {
+  slotCopy: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  slotTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  slotTitle: {
+    color: colors.text,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    textAlign: 'center',
+    fontWeight: '600',
+  },
+  slotTime: {
+    color: colors.accent,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: fontSizes.xs,
+    fontVariant: ['tabular-nums'],
+  },
+  slotNote: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+  },
+  error: {
+    color: colors.danger,
+    fontSize: fontSizes.xs,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.md,
+  },
+  success: {
+    color: colors.success,
+    fontSize: fontSizes.xs,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.md,
+  },
+  saveButton: {
+    marginTop: spacing.xl,
   },
 });

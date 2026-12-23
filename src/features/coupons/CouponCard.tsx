@@ -1,83 +1,66 @@
-import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 
 import type { Coupon } from '../../api/types';
 import { Badge, Card } from '../../components/ui';
-import { colors, fontSizes, radius, spacing } from '../../theme';
 import {
   formatCouponValidityLabel,
   getEffectiveCouponStatus,
-  type CouponTab,
 } from './couponUtils';
+import { colors, fontSizes, radius, spacing, typography } from '../../theme';
 
-export interface CouponCardProps {
+type CouponCardProps = {
   coupon: Coupon;
   onPress: (coupon: Coupon) => void;
-}
-
-const STATUS_BADGE: Record<
-  CouponTab,
-  { label: string; variant: 'primary' | 'warning' | 'danger' }
-> = {
-  active: { label: 'Active', variant: 'primary' },
-  used: { label: 'Used', variant: 'warning' },
-  expired: { label: 'Expired', variant: 'danger' },
+  style?: StyleProp<ViewStyle>;
 };
 
-/**
- * Displays a single student coupon with partner name, discount highlight,
- * event name, expiry/validity date, and status badge.
- */
-export function CouponCard({ coupon, onPress }: CouponCardProps) {
-  const effectiveStatus = getEffectiveCouponStatus(coupon);
-  const badge = STATUS_BADGE[effectiveStatus];
-  const validityLabel = formatCouponValidityLabel(coupon);
-  const isInactive = effectiveStatus !== 'active';
+const statusLabel = {
+  active: 'Ready to use',
+  used: 'Used',
+  expired: 'Expired',
+} as const;
+
+export function CouponCard({ coupon, onPress, style }: CouponCardProps) {
+  const status = getEffectiveCouponStatus(coupon);
 
   return (
     <Pressable
-      onPress={() => onPress(coupon)}
       accessibilityRole="button"
-      accessibilityLabel={`${coupon.offer.partnerName}, ${coupon.offer.discountText}, ${badge.label}, ${validityLabel}`}
-      style={({ pressed }) => [
-        styles.wrapper,
-        isInactive && styles.inactive,
-        pressed && styles.pressed,
-      ]}
+      accessibilityLabel={`${coupon.offer.partnerName}, ${coupon.offer.discountText}, ${statusLabel[status]}`}
+      onPress={() => onPress(coupon)}
+      style={({ pressed }) => [pressed && styles.pressed, style]}
     >
       <Card style={styles.card}>
-        <View style={styles.topRow}>
-          <Text style={styles.partnerName} numberOfLines={1}>
-            {coupon.offer.partnerName}
-          </Text>
-          <Badge label={badge.label} variant={badge.variant} />
+        <View style={styles.top}>
+          <Text style={styles.partner}>{coupon.offer.partnerName}</Text>
+          <View style={styles.ticketMark}>
+            <Text style={styles.ticketMarkText}>R</Text>
+          </View>
         </View>
-
-        <Text style={styles.discountText} numberOfLines={1}>
-          {coupon.offer.discountText}
-        </Text>
-
-        <Text style={styles.offerTitle} numberOfLines={2}>
-          {coupon.offer.title}
-        </Text>
-
-        <Text style={styles.eventTitle} numberOfLines={1}>
-          Won at {coupon.eventTitle}
-        </Text>
-
+        <Text style={styles.discount}>{coupon.offer.discountText}</Text>
+        <Text style={styles.offerTitle}>{coupon.offer.title}</Text>
+        <View style={styles.rule} />
         <View style={styles.footer}>
-          <Text
-            style={[
-              styles.validityText,
-              effectiveStatus === 'expired' && styles.expiredText,
-            ]}
-            numberOfLines={1}
+          <View style={styles.footerCopy}>
+            <Text style={styles.eventTitle} numberOfLines={1}>
+              {coupon.eventTitle}
+            </Text>
+            <Text style={styles.validUntil}>
+              {formatCouponValidityLabel(coupon).toUpperCase()}
+            </Text>
+          </View>
+          <Badge
+            variant={
+              status === 'active'
+                ? 'accent'
+                : status === 'used'
+                  ? 'neutral'
+                  : 'error'
+            }
           >
-            {validityLabel}
-          </Text>
-          <Text style={styles.actionHint}>
-            {effectiveStatus === 'active' ? 'Tap for QR' : 'View details'}
-          </Text>
+            {statusLabel[status]}
+          </Badge>
         </View>
       </Card>
     </Pressable>
@@ -85,71 +68,77 @@ export function CouponCard({ coupon, onPress }: CouponCardProps) {
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    width: '100%',
-  },
-  inactive: {
-    opacity: 0.72,
+  card: {
+    gap: spacing.sm,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    borderStyle: 'solid',
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.78,
   },
-  card: {
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  topRow: {
+  top: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
   },
-  partnerName: {
-    flex: 1,
-    fontSize: fontSizes.sm,
-    fontWeight: '700',
-    color: colors.textMuted,
+  partner: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    fontWeight: '600',
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
   },
-  discountText: {
-    marginTop: spacing.xs,
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.primary,
+  ticketMark: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
+  ticketMarkText: {
+    color: colors.accent,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
+  },
+  discount: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.heading,
   },
   offerTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  eventTitle: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    lineHeight: typography.lineHeight.body,
+  },
+  rule: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginVertical: spacing.xs,
   },
   footer: {
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    borderRadius: radius.sm,
   },
-  validityText: {
+  footerCopy: {
     flex: 1,
+    gap: spacing.xxs,
+  },
+  eventTitle: {
+    color: colors.ink,
     fontSize: fontSizes.xs,
     fontWeight: '600',
+  },
+  validUntil: {
     color: colors.textMuted,
-  },
-  expiredText: {
-    color: colors.danger,
-  },
-  actionHint: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
-    color: colors.primary,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: 8,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.35,
   },
 });

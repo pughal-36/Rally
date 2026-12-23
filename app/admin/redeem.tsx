@@ -1,349 +1,472 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
 import {
-  CameraView,
-  useCameraPermissions,
-  type BarcodeScanningResult,
-} from 'expo-camera';
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 
-import {
-  AppError,
-  getSession,
-  redeemCoupon,
-  type RedeemResult,
-} from '../../src/api';
+import { AppError, redeemCoupon } from '../../src/api';
+import type { RedeemResult } from '../../src/api/types';
 import { Badge, Button, Card, Screen, TextField } from '../../src/components/ui';
-import { colors, fontSizes, radius, spacing } from '../../src/theme';
+import { colors, fontSizes, radius, spacing, typography } from '../../src/theme';
 
-function getRedeemErrorMessage(error: unknown): string {
-  if (error instanceof AppError) {
-    switch (error.code) {
-      case 'COUPON_NOT_FOUND':
-        return 'Coupon not found. Check the code and try again.';
-      case 'ALREADY_REDEEMED':
-        return 'Already redeemed. This coupon can only be used once.';
-      case 'EXPIRED':
-        return 'This coupon has expired and can no longer be redeemed.';
-      case 'NOT_ADMIN':
-        return 'Only organizers with admin access can redeem coupons.';
-      case 'NETWORK':
-        return 'Unable to connect right now. Check your internet connection and try again.';
-      default:
-        return 'Could not redeem coupon right now. Please try again.';
-    }
-  }
-  return 'Could not redeem coupon right now. Please try again.';
-}
-
-/**
- * Admin Redeem Coupon screen (`app/admin/redeem.tsx`).
- * Scans coupon QR codes via `expo-camera` or accepts manual code entry.
- */
 export default function RedeemCouponScreen() {
   const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
-
-  const [checkingAccess, setCheckingAccess] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [manualCode, setManualCode] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [scannerPaused, setScannerPaused] = useState(false);
+  const [code, setCode] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
+  const scanLock = useRef(false);
+  const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<RedeemResult | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const scanLockRef = useRef(false);
-
-  const checkAccess = useCallback(async () => {
-    setCheckingAccess(true);
-    try {
-      const student = await getSession();
-      setIsAdmin(Boolean(student && student.role === 'admin'));
-    } catch {
-      setIsAdmin(false);
-    } finally {
-      setCheckingAccess(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkAccess();
-  }, [checkAccess]);
-
-  const handleRedeemCode = async (rawCode: string) => {
-    const code = rawCode.trim();
-    if (!code) {
+  const redeem = async (rawCode = code) => {
+    const normalizedCode = rawCode.trim().toUpperCase();
+    if (!normalizedCode) {
       setErrorMessage('Enter or scan a coupon code first.');
       return;
     }
 
-    setSubmitting(true);
-    setErrorMessage(null);
+    setLoading(true);
     setResult(null);
-
+    setErrorMessage('');
     try {
-      const redeemed = await redeemCoupon(code);
+      const redeemed = await redeemCoupon(normalizedCode);
       setResult(redeemed);
-      setManualCode('');
     } catch (error) {
-      setErrorMessage(getRedeemErrorMessage(error));
+      setErrorMessage(
+        error instanceof AppError
+          ? error.message
+          : 'We could not redeem this coupon. Please check the code and try again.'
+      );
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 
-  const handleBarcodeScanned = (event: BarcodeScanningResult) => {
-    if (scanLockRef.current || scannerPaused || submitting) {
+  const openScanner = async () => {
+    setErrorMessage('');
+    if (permission?.granted) {
+      scanLock.current = false;
+      setScanPaused(false);
+      setScannerOpen(true);
       return;
     }
-    scanLockRef.current = true;
-    setScannerPaused(true);
-    void handleRedeemCode(event.data);
+
+    try {
+      const nextPermission = await requestPermission();
+      if (nextPermission.granted) {
+        scanLock.current = false;
+        setScanPaused(false);
+        setScannerOpen(true);
+      } else {
+        setErrorMessage(
+          'Camera access is off. You can still enter the coupon code manually.'
+        );
+      }
+    } catch {
+      setErrorMessage(
+        'We could not open the camera. You can still enter the coupon code manually.'
+      );
+    }
   };
 
-  const handleScanNext = () => {
-    scanLockRef.current = false;
-    setScannerPaused(false);
+  const onBarcodeScanned = ({ data }: { data: string }) => {
+    if (scanLock.current) return;
+    scanLock.current = true;
+    setScanPaused(true);
+    setCode(data);
+    void redeem(data);
+  };
+
+  const scanNext = () => {
+    scanLock.current = false;
+    setScanPaused(false);
+    setCode('');
     setResult(null);
-    setErrorMessage(null);
+    setErrorMessage('');
+    setScannerOpen(true);
   };
-
-  if (checkingAccess) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.stateTitle}>Checking organizer access...</Text>
-        </View>
-      </Screen>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Admin access required</Text>
-          <Text style={styles.stateSubtitle}>
-            Only event organizers can scan and redeem student coupons.
-          </Text>
-          <Button title="Back" onPress={() => router.back()} />
-        </View>
-      </Screen>
-    );
-  }
 
   return (
-    <Screen scroll contentContainerStyle={styles.container}>
-      <View style={styles.topRow}>
-        <Button
-          title="Back"
-          variant="secondary"
-          onPress={() => router.back()}
-          style={styles.backButton}
-        />
-        <Badge label="Admin" variant="primary" />
+    <Screen contentStyle={styles.content}>
+      <View style={styles.topBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to coupons"
+          onPress={() => router.replace('/coupons')}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.backArrow}>‹</Text>
+        </Pressable>
+        <Badge variant="accent">ORGANIZER</Badge>
       </View>
 
-      <View style={styles.header}>
-        <Text style={styles.title}>Redeem coupon</Text>
-        <Text style={styles.subtitle}>
-          Scan a student's coupon QR code or enter the code manually.
-        </Text>
-      </View>
+      <Text style={styles.kicker}>A QUICK CHECK AT THE DOOR</Text>
+      <Text style={styles.title}>Redeem a coupon.</Text>
+      <Text style={styles.intro}>
+        Scan a winner’s code, or enter it below to confirm their reward.
+      </Text>
 
-      <Card style={styles.scannerCard}>
-        {!permission ? (
-          <View style={styles.cameraPlaceholder}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.cameraHint}>Checking camera permission...</Text>
+      {scannerOpen ? (
+        <View style={styles.cameraFrame}>
+          <CameraView
+            style={styles.camera}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={scanPaused ? undefined : onBarcodeScanned}
+          />
+          <View pointerEvents="none" style={styles.scanGuide}>
+            <View style={styles.scanCornerTopLeft} />
+            <View style={styles.scanCornerTopRight} />
+            <View style={styles.scanCornerBottomLeft} />
+            <View style={styles.scanCornerBottomRight} />
           </View>
-        ) : !permission.granted ? (
-          <View style={styles.cameraPlaceholder}>
-            <Text style={styles.cameraTitle}>Camera access needed</Text>
-            <Text style={styles.cameraHint}>
-              Allow camera access to scan student coupon QR codes, or type the
-              code below.
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setScannerOpen(false)}
+            style={styles.closeCamera}
+          >
+            <Text style={styles.closeCameraText}>Close camera</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Card style={styles.scannerCard}>
+          <View style={styles.scannerIcon}>
+            <View style={styles.scannerInner} />
+          </View>
+          <View style={styles.scannerCopy}>
+            <Text style={styles.scannerTitle}>Scan a QR code</Text>
+            <Text style={styles.scannerNote}>
+              Camera access is used only while this scanner is open.
             </Text>
-            <Button
-              title="Enable camera"
-              onPress={() => void requestPermission()}
-            />
           </View>
-        ) : scannerPaused ? (
-          <View style={styles.cameraPlaceholder}>
-            <Text style={styles.cameraTitle}>Scanner paused</Text>
-            <Text style={styles.cameraHint}>
-              Review the result below, then tap "Scan next" for the next student.
-            </Text>
-            <Button title="Scan next" onPress={handleScanNext} />
-          </View>
-        ) : (
-          <View style={styles.cameraWrapper}>
-            <CameraView
-              style={styles.camera}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-              onBarcodeScanned={handleBarcodeScanned}
-            />
-          </View>
-        )}
-      </Card>
-
-      {result ? (
-        <Card style={styles.successCard}>
-          <Badge label="Redeemed" variant="success" />
-          <Text style={styles.successTitle}>{result.offerTitle}</Text>
-          <Text style={styles.successMeta}>Partner: {result.partnerName}</Text>
-          <Text style={styles.successMeta}>
-            Student: {result.studentName} ({result.rollNo})
-          </Text>
-          <Text style={styles.successMeta}>Code: {result.code}</Text>
-          <Button title="Scan next" onPress={handleScanNext} />
+          <Button
+            label={permission?.granted ? 'Open scanner' : 'Allow camera'}
+            variant="secondary"
+            onPress={() => void openScanner()}
+            style={styles.cameraButton}
+          />
         </Card>
-      ) : null}
+      )}
+
+      <View style={styles.divider}>
+        <View style={styles.dividerLine} />
+        <Text style={styles.dividerLabel}>OR TYPE THE CODE</Text>
+        <View style={styles.dividerLine} />
+      </View>
+
+      <Card style={styles.codeCard}>
+        <TextField
+          label="Coupon code"
+          placeholder="e.g. RALLY-AB12CD34"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          value={code}
+          onChangeText={(value) => {
+            setCode(value.toUpperCase());
+            setErrorMessage('');
+          }}
+          editable={!loading}
+          style={styles.codeInput}
+        />
+        <Button
+          label="Redeem code"
+          loading={loading}
+          disabled={loading}
+          onPress={() => void redeem()}
+        />
+      </Card>
 
       {errorMessage ? (
         <Card style={styles.errorCard}>
+          <Badge variant="error">NOT REDEEMED</Badge>
           <Text style={styles.errorText}>{errorMessage}</Text>
-          {scannerPaused ? (
+        </Card>
+      ) : null}
+
+      {scannerOpen && scanPaused && !result ? (
+        <Button
+          label="Scan next"
+          variant="secondary"
+          onPress={scanNext}
+          style={styles.scanNextStandalone}
+        />
+      ) : null}
+
+      {result ? (
+        <Card style={styles.successCard}>
+          <Badge variant="success">REDEEMED</Badge>
+          <Text style={styles.successTitle}>A reward well earned.</Text>
+          <Detail label="STUDENT" value={result.studentName} />
+          <Detail label="ROLL NUMBER" value={result.rollNo} mono />
+          <Detail label="OFFER" value={result.offerTitle} />
+          <Detail label="PARTNER" value={result.partnerName} />
+          {scannerOpen ? (
             <Button
-              title="Scan next"
+              label="Scan next"
               variant="secondary"
-              onPress={handleScanNext}
+              onPress={scanNext}
+              style={styles.scanNext}
             />
           ) : null}
         </Card>
       ) : null}
-
-      <Card style={styles.manualCard}>
-        <Text style={styles.manualTitle}>Manual code entry</Text>
-        <TextField
-          label="Coupon code"
-          value={manualCode}
-          onChangeText={(text) => {
-            setManualCode(text.toUpperCase());
-            if (errorMessage) {
-              setErrorMessage(null);
-            }
-          }}
-          placeholder="e.g. RALLY-1234ABCD"
-          autoCapitalize="characters"
-          autoCorrect={false}
-        />
-        <Button
-          title="Redeem code"
-          loading={submitting}
-          onPress={() => void handleRedeemCode(manualCode)}
-        />
-      </Card>
     </Screen>
   );
 }
 
+function Detail({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <View style={styles.detail}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={[styles.detailValue, mono && styles.mono]}>{value}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    gap: spacing.md,
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxxl,
   },
-  topRow: {
+  topBar: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: spacing.xl,
   },
   backButton: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  header: {
-    gap: spacing.xs,
+  backArrow: {
+    color: colors.ink,
+    fontSize: 28,
+    lineHeight: 32,
+    marginTop: -4,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  kicker: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.2,
   },
   title: {
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.text,
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.display,
+    lineHeight: typography.lineHeight.display,
+    marginTop: spacing.xs,
   },
-  subtitle: {
+  intro: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    lineHeight: typography.lineHeight.body,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xl,
   },
-  scannerCard: {
-    padding: 0,
+  cameraFrame: {
+    height: 300,
     overflow: 'hidden',
-  },
-  cameraWrapper: {
-    height: 240,
-    width: '100%',
     borderRadius: radius.lg,
-    overflow: 'hidden',
+    backgroundColor: colors.ink,
   },
   camera: {
     flex: 1,
   },
-  cameraPlaceholder: {
+  scanGuide: {
+    position: 'absolute',
+    top: 50,
+    left: '18%',
+    right: '18%',
+    bottom: 60,
+  },
+  scanCornerTopLeft: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 34,
+    height: 34,
+    borderTopWidth: 3,
+    borderLeftWidth: 3,
+    borderColor: colors.surface,
+  },
+  scanCornerTopRight: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 34,
+    height: 34,
+    borderTopWidth: 3,
+    borderRightWidth: 3,
+    borderColor: colors.surface,
+  },
+  scanCornerBottomLeft: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    width: 34,
+    height: 34,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+    borderColor: colors.surface,
+  },
+  scanCornerBottomRight: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 34,
+    height: 34,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
+    borderColor: colors.surface,
+  },
+  closeCamera: {
+    position: 'absolute',
+    bottom: spacing.md,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.full,
+    backgroundColor: colors.surface,
+  },
+  closeCameraText: {
+    color: colors.ink,
+    fontSize: fontSizes.xs,
+    fontWeight: '600',
+  },
+  scannerCard: {
+    alignItems: 'center',
+    gap: spacing.md,
     padding: spacing.lg,
+  },
+  scannerIcon: {
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    minHeight: 180,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
   },
-  cameraTitle: {
-    fontSize: fontSizes.md,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
+  scannerInner: {
+    width: 22,
+    height: 22,
+    borderWidth: 2,
+    borderColor: colors.accent,
   },
-  cameraHint: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
-  successCard: {
-    borderColor: colors.success,
+  scannerCopy: {
+    alignItems: 'center',
     gap: spacing.xs,
   },
-  successTitle: {
-    marginTop: spacing.xs,
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.success,
+  scannerTitle: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
   },
-  successMeta: {
-    fontSize: fontSizes.sm,
-    color: colors.text,
+  scannerNote: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    textAlign: 'center',
+  },
+  cameraButton: {
+    minWidth: 160,
+  },
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: spacing.xl,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  dividerLabel: {
+    color: colors.textMuted,
+    fontSize: 8,
+    fontWeight: '600',
+    letterSpacing: 0.9,
+  },
+  codeCard: {
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
+  codeInput: {
+    fontFamily: typography.fontFamily.mono,
+    fontVariant: ['tabular-nums'],
   },
   errorCard: {
-    borderColor: colors.danger,
     gap: spacing.sm,
+    marginTop: spacing.lg,
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.dangerSoft,
   },
   errorText: {
-    fontSize: fontSizes.sm,
-    fontWeight: '600',
     color: colors.danger,
-  },
-  manualCard: {
-    gap: spacing.md,
-  },
-  manualTitle: {
-    fontSize: fontSizes.md,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  stateBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  stateTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  stateSubtitle: {
     fontSize: fontSizes.sm,
+    lineHeight: typography.lineHeight.body,
+  },
+  successCard: {
+    gap: spacing.md,
+    marginTop: spacing.lg,
+    backgroundColor: colors.successSoft,
+    borderColor: colors.successSoft,
+  },
+  successTitle: {
+    color: colors.success,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.subtitle,
+  },
+  detail: {
+    gap: spacing.xxs,
+  },
+  detailLabel: {
     color: colors.textMuted,
-    textAlign: 'center',
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+  },
+  detailValue: {
+    color: colors.ink,
+    fontSize: fontSizes.sm,
+  },
+  mono: {
+    fontFamily: typography.fontFamily.mono,
+    fontVariant: ['tabular-nums'],
+  },
+  scanNext: {
+    width: '100%',
+  },
+  scanNextStandalone: {
+    marginTop: spacing.md,
   },
 });

@@ -1,101 +1,105 @@
-import React from 'react';
+import { useState } from 'react';
 import {
   StyleSheet,
   Text,
   TextInput,
   View,
-  type StyleProp,
-  type TextInputProps,
-  type TextStyle,
-  type ViewStyle,
 } from 'react-native';
+import type { TextInputProps } from 'react-native';
 
-import { colors, fontSizes, radius, spacing } from '../../theme';
+import { colors, radii, spacing, typography } from '../../theme';
 
-export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
+type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
   label?: string;
+  accessibilityLabel?: string;
   error?: string;
   helperText?: string;
-  containerStyle?: StyleProp<ViewStyle>;
-  inputStyle?: StyleProp<TextStyle>;
-}
+};
 
-/**
- * Labeled text input with inline validation error and helper text support.
- */
 export function TextField({
   label,
+  accessibilityLabel,
   error,
   helperText,
-  containerStyle,
-  inputStyle,
   editable = true,
-  accessibilityLabel,
-  ...rest
+  onFocus,
+  onBlur,
+  style,
+  ...inputProps
 }: TextFieldProps) {
-  const hasError = Boolean(error);
+  const [focused, setFocused] = useState(false);
+  const fieldLabel = label ?? accessibilityLabel ?? 'Text field';
 
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View style={styles.field}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
-
       <TextInput
+        {...inputProps}
+        accessibilityLabel={fieldLabel}
         editable={editable}
+        onFocus={(event) => {
+          setFocused(true);
+          onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setFocused(false);
+          onBlur?.(event);
+        }}
         placeholderTextColor={colors.textMuted}
-        accessibilityLabel={accessibilityLabel ?? label}
+        selectionColor={colors.accent}
         style={[
           styles.input,
-          hasError && styles.inputError,
-          !editable && styles.inputDisabled,
-          inputStyle,
+          focused && styles.focused,
+          error && styles.invalid,
+          !editable && styles.disabled,
+          style,
         ]}
-        {...rest}
       />
-
-      {error ? (
-        <Text style={styles.errorText} accessibilityRole="alert">
-          {error}
+      {error || helperText ? (
+        <Text style={[styles.hint, error && styles.errorText]}>
+          {error ?? helperText}
         </Text>
-      ) : helperText ? (
-        <Text style={styles.helperText}>{helperText}</Text>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  field: {
     gap: spacing.xs,
   },
   label: {
-    fontSize: fontSizes.sm,
-    fontWeight: '600',
     color: colors.text,
+    fontSize: typography.fontSize.small,
+    fontWeight: '600',
   },
   input: {
-    minHeight: 48,
-    backgroundColor: colors.surface,
+    minHeight: 54,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    color: colors.ink,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    fontSize: fontSizes.md,
-    color: colors.text,
+    fontSize: typography.fontSize.body,
   },
-  inputError: {
+  focused: {
+    borderColor: colors.accent,
+  },
+  invalid: {
     borderColor: colors.danger,
   },
-  inputDisabled: {
-    backgroundColor: colors.background,
+  disabled: {
+    backgroundColor: colors.surfaceMuted,
     color: colors.textMuted,
+  },
+  hint: {
+    color: colors.textSecondary,
+    fontSize: typography.fontSize.caption,
+    lineHeight: typography.lineHeight.compact,
   },
   errorText: {
-    fontSize: fontSizes.xs,
     color: colors.danger,
-  },
-  helperText: {
-    fontSize: fontSizes.xs,
-    color: colors.textMuted,
   },
 });

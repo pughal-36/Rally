@@ -1,96 +1,80 @@
-import React from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import type { PropsWithChildren } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { colors, fontSizes, radius, spacing } from '../../theme';
+import { colors, radii, spacing, typography } from '../../theme';
 
-export type BadgeVariant =
-  | 'primary'
+type BadgeVariant =
+  | 'neutral'
+  | 'accent'
   | 'success'
+  | 'error'
+  | 'primary'
   | 'warning'
-  | 'danger'
-  | 'neutral';
+  | 'danger';
 
-export interface BadgeProps {
-  label: string;
+type BadgeProps = PropsWithChildren<{
+  label?: string;
   variant?: BadgeVariant;
-  style?: StyleProp<ViewStyle>;
-}
+}>;
 
-const VARIANT_STYLES: Record<
-  BadgeVariant,
-  { container: ViewStyle; textColor: string }
-> = {
-  primary: {
-    container: {
-      backgroundColor: colors.primary,
-      borderColor: colors.primary,
-    },
-    textColor: colors.primaryText,
-  },
-  success: {
-    container: {
-      backgroundColor: colors.success,
-      borderColor: colors.success,
-    },
-    textColor: colors.primaryText,
-  },
-  warning: {
-    container: {
-      backgroundColor: colors.warning,
-      borderColor: colors.warning,
-    },
-    textColor: colors.primaryText,
-  },
-  danger: {
-    container: {
-      backgroundColor: colors.danger,
-      borderColor: colors.danger,
-    },
-    textColor: colors.primaryText,
-  },
-  neutral: {
-    container: {
-      backgroundColor: colors.background,
-      borderColor: colors.border,
-    },
-    textColor: colors.textMuted,
-  },
-};
-
-/**
- * Compact status or category pill using theme tokens.
- */
-export function Badge({ label, variant = 'primary', style }: BadgeProps) {
-  const variantStyle = VARIANT_STYLES[variant];
+export function Badge({
+  children,
+  label,
+  variant = 'neutral',
+}: BadgeProps) {
+  const normalizedVariant =
+    variant === 'primary'
+      ? 'accent'
+      : variant === 'warning'
+        ? 'neutral'
+        : variant === 'danger'
+          ? 'error'
+          : variant;
+  const badgeLabel = children ?? label;
 
   return (
-    <View style={[styles.base, variantStyle.container, style]}>
-      <Text
-        style={[styles.label, { color: variantStyle.textColor }]}
-        numberOfLines={1}
-      >
-        {label}
+    <View style={[styles.badge, styles[normalizedVariant]]}>
+      <Text style={[styles.label, styles[`${normalizedVariant}Label`]]}>
+        {badgeLabel}
       </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  base: {
+  badge: {
     alignSelf: 'flex-start',
-    paddingVertical: spacing.xs,
+    borderRadius: radii.pill,
     paddingHorizontal: spacing.sm,
-    borderRadius: radius.full,
-    borderWidth: 1,
+    paddingVertical: spacing.xxs,
+  },
+  neutral: {
+    backgroundColor: colors.surfaceMuted,
+  },
+  accent: {
+    backgroundColor: colors.accentSoft,
+  },
+  success: {
+    backgroundColor: colors.successSoft,
+  },
+  error: {
+    backgroundColor: colors.dangerSoft,
   },
   label: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
+    fontSize: typography.fontSize.caption,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  neutralLabel: {
+    color: colors.textSecondary,
+  },
+  accentLabel: {
+    color: colors.accent,
+  },
+  successLabel: {
+    color: colors.success,
+  },
+  errorLabel: {
+    color: colors.danger,
   },
 });

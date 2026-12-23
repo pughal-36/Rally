@@ -1,276 +1,343 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
 import QRCode from 'react-native-qrcode-svg';
 
-import { getCoupon, type Coupon } from '../../src/api';
+import { AppError, getCoupon } from '../../src/api';
+import type { Coupon } from '../../src/api/types';
 import { Badge, Button, Card, Screen } from '../../src/components/ui';
 import {
-  formatCouponValidityLabel,
-  getEffectiveCouponStatus,
-  getFriendlyCouponsErrorMessage,
-  type CouponTab,
+  formatCouponDate,
+  getCouponStatus,
 } from '../../src/features/coupons/couponUtils';
-import { colors, fontSizes, spacing } from '../../src/theme';
+import { colors, fontSizes, radius, spacing, typography } from '../../src/theme';
 
-const STATUS_BADGE: Record<
-  CouponTab,
-  { label: string; variant: 'primary' | 'warning' | 'danger' }
-> = {
-  active: { label: 'Active', variant: 'primary' },
-  used: { label: 'Used', variant: 'warning' },
-  expired: { label: 'Expired', variant: 'danger' },
-};
+type CouponState =
+  | { status: 'loading' }
+  | { status: 'ready'; coupon: Coupon }
+  | { status: 'error'; message: string };
 
-/**
- * Coupon detail screen (`app/coupons/[id].tsx`).
- * Displays a scannable QR of `coupon.code`, copy button, terms, and validity.
- */
 export default function CouponDetailScreen() {
-  const router = useRouter();
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
-  const couponId = Array.isArray(id) ? id[0] ?? '' : id ?? '';
-
-  const [coupon, setCoupon] = useState<Coupon | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const couponId = Array.isArray(id) ? id[0] : id;
+  const router = useRouter();
+  const [state, setState] = useState<CouponState>({ status: 'loading' });
   const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copyError, setCopyError] = useState('');
 
   useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  const fetchCoupon = useCallback(async () => {
     if (!couponId) {
-      setErrorMessage('Coupon not found.');
-      setLoading(false);
+      setState({
+        status: 'error',
+        message: 'We could not find this coupon. Return to your coupons and try again.',
+      });
       return;
     }
 
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      const data = await getCoupon(couponId);
-      setCoupon(data);
-    } catch (error) {
-      setErrorMessage(getFriendlyCouponsErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
+    let active = true;
+    setState({ status: 'loading' });
+    void getCoupon(couponId)
+      .then((coupon) => {
+        if (active) setState({ status: 'ready', coupon });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setState({
+          status: 'error',
+          message:
+            error instanceof AppError
+              ? error.message
+              : 'We could not open this coupon. Please try again.',
+        });
+      });
+
+    return () => {
+      active = false;
+    };
   }, [couponId]);
 
-  useEffect(() => {
-    void fetchCoupon();
-  }, [fetchCoupon]);
+  if (state.status === 'loading') {
+    return <Screen state="loading" stateMessage="Opening your reward…" />;
+  }
 
-  const handleCopyCode = async () => {
-    if (!coupon) {
-      return;
+  if (state.status === 'error') {
+    return (
+      <Screen
+        state="error"
+        stateTitle="Coupon unavailable"
+        stateMessage={state.message}
+        actionLabel="Back to coupons"
+        onAction={() => router.replace('/coupons')}
+      />
+    );
+  }
+
+  const { coupon } = state;
+  const status = getCouponStatus(coupon);
+  const active = status === 'issued';
+
+  const copyCode = async () => {
+    setCopyError('');
+    try {
+      await Clipboard.setStringAsync(coupon.code);
+      setCopied(true);
+    } catch {
+      setCopyError('We could not copy the code. You can select and copy it manually.');
+      setCopied(false);
     }
-    await Clipboard.setStringAsync(coupon.code);
-    setCopied(true);
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
   };
 
-  if (loading) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.stateTitle}>Loading coupon...</Text>
-        </View>
-      </Screen>
-    );
-  }
-
-  if (errorMessage || !coupon) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Could not open coupon</Text>
-          <Text style={styles.stateSubtitle}>
-            {errorMessage ?? 'This coupon could not be found.'}
-          </Text>
-          <Button title="Try again" onPress={() => void fetchCoupon()} />
-          <Button
-            title="Back to coupons"
-            variant="secondary"
-            onPress={() => router.back()}
-          />
-        </View>
-      </Screen>
-    );
-  }
-
-  const effectiveStatus = getEffectiveCouponStatus(coupon);
-  const badge = STATUS_BADGE[effectiveStatus];
-  const validityLabel = formatCouponValidityLabel(coupon);
-
   return (
-    <Screen scroll contentContainerStyle={styles.container}>
+    <Screen contentStyle={styles.content}>
       <View style={styles.topBar}>
-        <Button
-          title="Back"
-          variant="secondary"
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to coupons"
           onPress={() => router.back()}
-          style={styles.backButton}
-        />
-        <Badge label={badge.label} variant={badge.variant} />
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.backArrow}>‹</Text>
+        </Pressable>
+        <Text style={styles.topLabel}>YOUR REWARD</Text>
+        <View style={styles.topSpacer} />
       </View>
 
-      <Card style={styles.headerCard}>
-        <Text style={styles.partnerName}>{coupon.offer.partnerName}</Text>
-        <Text style={styles.discountText}>{coupon.offer.discountText}</Text>
+      <View style={styles.heading}>
+        <Text style={styles.kicker}>{coupon.offer.partnerName.toUpperCase()}</Text>
+        <Text style={styles.title}>{coupon.offer.discountText}</Text>
         <Text style={styles.offerTitle}>{coupon.offer.title}</Text>
-        <Text style={styles.eventTitle}>Won at {coupon.eventTitle}</Text>
-      </Card>
+      </View>
 
       <Card style={styles.qrCard}>
-        <Text style={styles.qrHint}>
-          Show this QR code to the partner to redeem your reward
-        </Text>
-        <View style={styles.qrFrame}>
-          <QRCode
-            value={coupon.code}
-            size={200}
-            color={colors.text}
-            backgroundColor={colors.surface}
-          />
-        </View>
-        <Text style={styles.codeText} selectable>
-          {coupon.code}
-        </Text>
-        <Button
-          title={copied ? 'Copied!' : 'Copy code'}
-          variant="secondary"
-          onPress={() => void handleCopyCode()}
-          style={styles.copyButton}
-        />
+        {active ? (
+          <>
+            <Text style={styles.qrKicker}>PRESENT THIS CODE</Text>
+            <View style={styles.qrFrame}>
+              <QRCode
+                value={coupon.code}
+                size={196}
+                color={colors.ink}
+                backgroundColor={colors.surface}
+                ecl="M"
+              />
+            </View>
+            <Text style={styles.code}>{coupon.code}</Text>
+            <Button
+              label={copied ? 'Copied' : 'Copy code'}
+              variant="secondary"
+              onPress={() => void copyCode()}
+              style={styles.copyButton}
+            />
+            {copyError ? <Text style={styles.copyError}>{copyError}</Text> : null}
+          </>
+        ) : (
+          <View style={styles.inactiveMessage}>
+            <Badge variant={status === 'expired' ? 'error' : 'neutral'}>
+              {status === 'expired' ? 'Expired' : 'Already used'}
+            </Badge>
+            <Text style={styles.inactiveTitle}>
+              {status === 'expired'
+                ? 'This reward has expired.'
+                : 'This reward has already been redeemed.'}
+            </Text>
+          </View>
+        )}
       </Card>
 
       <Card style={styles.termsCard}>
-        <Text style={styles.sectionLabel}>Terms & validity</Text>
+        <Text style={styles.termsHeading}>A FEW DETAILS</Text>
         <Text style={styles.description}>{coupon.offer.description}</Text>
-        <Text
-          style={[
-            styles.validityText,
-            effectiveStatus === 'expired' && styles.expiredText,
-          ]}
-        >
-          {validityLabel}
-        </Text>
+        <View style={styles.rule} />
+        <Detail label="FOR" value={coupon.eventTitle} />
+        <Detail
+          label="VALID UNTIL"
+          value={formatCouponDate(coupon.offer.validUntil)}
+          mono
+        />
+        <Detail
+          label="ISSUED"
+          value={formatCouponDate(coupon.issuedAt)}
+          mono
+        />
       </Card>
+
+      <Button
+        label="Back to my coupons"
+        variant="text"
+        onPress={() => router.replace('/coupons')}
+        style={styles.backLink}
+      />
     </Screen>
   );
 }
 
+function Detail({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <View style={styles.detail}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={[styles.detailValue, mono && styles.mono]}>{value}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    gap: spacing.md,
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxxl,
   },
   topBar: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: spacing.xl,
   },
   backButton: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  headerCard: {
-    gap: spacing.xs,
+  backArrow: {
+    color: colors.ink,
+    fontSize: 28,
+    lineHeight: 32,
+    marginTop: -4,
   },
-  partnerName: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
+  topLabel: {
     color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.4,
   },
-  discountText: {
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.primary,
+  topSpacer: {
+    width: 40,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  heading: {
+    alignItems: 'center',
+    marginBottom: spacing.xl,
+  },
+  kicker: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.3,
+  },
+  title: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.display,
+    textAlign: 'center',
+    marginTop: spacing.xs,
   },
   offerTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '600',
-    color: colors.text,
-  },
-  eventTitle: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
+    marginTop: spacing.xs,
   },
   qrCard: {
     alignItems: 'center',
     gap: spacing.md,
-    paddingVertical: spacing.lg,
+    paddingVertical: spacing.xl,
+    borderRadius: radius.xl,
   },
-  qrHint: {
-    fontSize: fontSizes.sm,
+  qrKicker: {
     color: colors.textMuted,
-    textAlign: 'center',
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.2,
   },
   qrFrame: {
     padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
     backgroundColor: colors.surface,
   },
-  codeText: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: colors.text,
+  code: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: fontSizes.md,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: 1,
   },
   copyButton: {
-    width: '100%',
+    minWidth: 150,
+  },
+  copyError: {
+    color: colors.danger,
+    fontSize: fontSizes.xs,
+    textAlign: 'center',
+  },
+  inactiveMessage: {
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.xl,
+  },
+  inactiveTitle: {
+    color: colors.textSecondary,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
+    textAlign: 'center',
   },
   termsCard: {
-    gap: spacing.xs,
+    gap: spacing.md,
+    marginTop: spacing.lg,
+    padding: spacing.lg,
   },
-  sectionLabel: {
-    fontSize: fontSizes.sm,
-    fontWeight: '700',
-    color: colors.text,
+  termsHeading: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.1,
   },
   description: {
+    color: colors.textSecondary,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    lineHeight: fontSizes.sm * 1.45,
+    lineHeight: typography.lineHeight.body,
   },
-  validityText: {
-    marginTop: spacing.xs,
-    fontSize: fontSizes.sm,
+  rule: {
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  detail: {
+    gap: spacing.xxs,
+  },
+  detailLabel: {
+    color: colors.textMuted,
+    fontSize: 9,
     fontWeight: '600',
-    color: colors.primary,
+    letterSpacing: 0.8,
   },
-  expiredText: {
-    color: colors.danger,
-  },
-  stateBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  stateTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  stateSubtitle: {
+  detailValue: {
+    color: colors.ink,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    textAlign: 'center',
+  },
+  mono: {
+    fontFamily: typography.fontFamily.mono,
+    fontVariant: ['tabular-nums'],
+  },
+  backLink: {
+    alignSelf: 'center',
+    marginTop: spacing.md,
   },
 });

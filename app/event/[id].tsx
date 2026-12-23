@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Image,
   Linking,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -11,330 +10,502 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 
-import { getEvent, type EventItem } from '../../src/api';
+import { AppError, getEvent } from '../../src/api';
+import type { EventItem } from '../../src/api/types';
 import { Badge, Button, Card, Screen } from '../../src/components/ui';
 import {
-  formatDeadlineLabel,
   formatEventDate,
-  getFriendlyEventsErrorMessage,
-  isClosingSoon,
   isRegistrationClosed,
 } from '../../src/features/events/eventUtils';
-import { colors, fontSizes, radius, spacing } from '../../src/theme';
+import { colors, fontSizes, radius, spacing, typography } from '../../src/theme';
 
-/**
- * Event details screen (`app/event/[id].tsx`).
- * Displays event info, live deadline countdown, registration link, and QR code.
- */
-export default function EventDetailScreen() {
-  const router = useRouter();
+type EventLoadState =
+  | { status: 'loading' }
+  | { status: 'ready'; event: EventItem }
+  | { status: 'empty' }
+  | { status: 'error'; message: string };
+
+export default function EventDetailsScreen() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
-  const eventId = Array.isArray(id) ? id[0] ?? '' : id ?? '';
+  const eventId = Array.isArray(id) ? id[0] : id;
+  const router = useRouter();
+  const [state, setState] = useState<EventLoadState>({ status: 'loading' });
+  const [now, setNow] = useState(Date.now());
+  const [actionError, setActionError] = useState('');
 
-  const [event, setEvent] = useState<EventItem | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const fetchEvent = useCallback(async () => {
+  useEffect(() => {
     if (!eventId) {
-      setErrorMessage('Event not found.');
-      setLoading(false);
+      setState({ status: 'empty' });
       return;
     }
 
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      const item = await getEvent(eventId);
-      setEvent(item);
-    } catch (error) {
-      setErrorMessage(getFriendlyEventsErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
+    let active = true;
+    setState({ status: 'loading' });
+    void getEvent(eventId)
+      .then((event) => {
+        if (active) setState({ status: 'ready', event });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setState({
+          status: 'error',
+          message:
+            error instanceof AppError
+              ? error.message
+              : 'We could not load this event. Please try again.',
+        });
+      });
+
+    return () => {
+      active = false;
+    };
   }, [eventId]);
 
   useEffect(() => {
-    void fetchEvent();
-  }, [fetchEvent]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 30000);
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
 
-  const handleOpenRegistration = async () => {
-    if (!event || !event.registrationUrl) {
-      Alert.alert(
-        'Registration link unavailable',
-        'This event does not have a registration link yet.'
-      );
-      return;
-    }
+  if (state.status === 'loading') {
+    return <Screen state="loading" stateMessage="Opening event details…" />;
+  }
 
+  if (state.status === 'empty') {
+    return (
+      <Screen
+        state="empty"
+        stateTitle="Event not found"
+        stateMessage="This event link is missing its event ID."
+        actionLabel="Back to campus events"
+        onAction={() => router.replace('/(tabs)')}
+      />
+    );
+  }
+
+  if (state.status === 'error') {
+    return (
+      <Screen
+        state="error"
+        stateTitle="Event unavailable"
+        stateMessage={state.message}
+        actionLabel="Back to campus events"
+        onAction={() => router.replace('/(tabs)')}
+      />
+    );
+  }
+
+  const { event } = state;
+  const closed = isRegistrationClosed(event.registrationDeadline, now);
+  const countdown = formatCountdown(event.registrationDeadline, now);
+
+  const openRegistration = async () => {
+    setActionError('');
     try {
-      const supported = await Linking.canOpenURL(event.registrationUrl);
-      if (!supported) {
-        Alert.alert(
-          'Cannot open link',
-          'Your device could not open this registration link.'
-        );
-        return;
-      }
       await Linking.openURL(event.registrationUrl);
     } catch {
-      Alert.alert(
-        'Cannot open link',
-        'Something went wrong while opening the registration page.'
+      setActionError(
+        'We could not open the registration page. Please try again later.'
       );
     }
   };
 
-  if (loading) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.stateTitle}>Loading event details...</Text>
-        </View>
-      </Screen>
-    );
-  }
-
-  if (errorMessage || !event) {
-    return (
-      <Screen>
-        <View style={styles.stateBox}>
-          <Text style={styles.stateTitle}>Could not load event</Text>
-          <Text style={styles.stateSubtitle}>
-            {errorMessage ?? 'This event could not be found.'}
-          </Text>
-          <Button title="Try again" onPress={() => void fetchEvent()} />
-          <Button
-            title="Back to events"
-            variant="secondary"
-            onPress={() => router.back()}
-          />
-        </View>
-      </Screen>
-    );
-  }
-
-  const closed = isRegistrationClosed(event.registrationDeadline, nowMs);
-  const closingSoon =
-    !closed && isClosingSoon(event.registrationDeadline, nowMs);
-  const countdownLabel = formatDeadlineLabel(event.registrationDeadline, nowMs);
-
   return (
-    <Screen scroll contentContainerStyle={styles.container}>
+    <Screen contentStyle={styles.content}>
       <View style={styles.topBar}>
-        <Button
-          title="Back"
-          variant="secondary"
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
           onPress={() => router.back()}
-          style={styles.backButton}
-        />
-        <View style={styles.badgeRow}>
-          <Badge label={event.category} variant="primary" />
-          {closingSoon ? <Badge label="Closing soon" variant="warning" /> : null}
-          {closed ? <Badge label="Closed" variant="danger" /> : null}
-        </View>
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.backArrow}>‹</Text>
+        </Pressable>
+        <Text style={styles.topLabel}>EVENT NOTE</Text>
+        <View style={styles.topSpacer} />
       </View>
 
-      <Card style={styles.heroCard}>
+      <View style={styles.hero}>
         {event.bannerUrl ? (
           <Image
             source={{ uri: event.bannerUrl }}
-            style={styles.banner}
             resizeMode="cover"
+            style={styles.banner}
           />
         ) : (
-          <View style={styles.placeholder}>
-            <Text style={styles.placeholderText}>
-              {event.category.toUpperCase()}
-            </Text>
-          </View>
+          <EventIllustration category={event.category} />
         )}
-
-        <View style={styles.heroBody}>
-          <Text style={styles.title}>{event.title}</Text>
-          <Text style={styles.description}>{event.description}</Text>
-
-          <View style={styles.metaList}>
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>When</Text>
-              <Text style={styles.metaValue}>
-                {formatEventDate(event.startsAt)}
-              </Text>
-            </View>
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Venue</Text>
-              <Text style={styles.metaValue}>{event.venue}</Text>
-            </View>
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Deadline</Text>
-              <Text
-                style={[
-                  styles.metaValue,
-                  closingSoon && styles.urgentText,
-                  closed && styles.closedText,
-                ]}
-              >
-                {countdownLabel}
-              </Text>
-            </View>
-          </View>
+        <View style={styles.heroCaption}>
+          <Text style={styles.heroCaptionText}>RALLY / CAMPUS CALENDAR</Text>
+          <Text style={styles.heroCaptionIndex}>01</Text>
         </View>
-      </Card>
+      </View>
 
-      <Button
-        title={closed ? 'Registration closed' : 'Register'}
-        disabled={closed}
-        onPress={() => void handleOpenRegistration()}
-      />
+      <View style={styles.body}>
+        <View style={styles.badgeRow}>
+          <Badge variant="neutral">{event.category}</Badge>
+          <Badge variant={closed ? 'error' : 'accent'}>
+            {closed ? 'Registration closed' : 'Registration open'}
+          </Badge>
+        </View>
 
-      {event.registrationUrl ? (
-        <Card style={styles.qrCard}>
-          <Text style={styles.qrTitle}>Registration QR</Text>
-          <Text style={styles.qrSubtitle}>
-            Scan to open the registration page on another device
+        <Text style={styles.title}>{event.title}</Text>
+        <Text style={styles.description}>
+          {event.description || 'More details about this campus event are coming soon.'}
+        </Text>
+
+        <Card style={styles.whenCard}>
+          <Text style={styles.cardKicker}>THE WHEN & WHERE</Text>
+          <Detail label="DATE & TIME" value={formatEventDate(event.startsAt)} />
+          <View style={styles.hairline} />
+          <Detail label="MEET US AT" value={event.venue} />
+        </Card>
+
+        <Card style={styles.deadlineCard}>
+          <View style={styles.deadlineTop}>
+            <Text style={styles.cardKicker}>REGISTRATION DEADLINE</Text>
+            <View style={[styles.deadlineDot, closed && styles.closedDot]} />
+          </View>
+          <Text style={[styles.countdown, closed && styles.closedText]}>
+            {closed ? 'That moment has passed.' : countdown}
           </Text>
+          <Text style={styles.deadlineDate}>
+            {formatEventDate(event.registrationDeadline)}
+          </Text>
+        </Card>
+
+        <Card style={styles.qrCard}>
+          <Text style={styles.cardKicker}>SAVE THE REGISTRATION LINK</Text>
           <View style={styles.qrFrame}>
             <QRCode
               value={event.registrationUrl}
-              size={160}
-              color={colors.text}
+              size={152}
+              color={colors.ink}
               backgroundColor={colors.surface}
+              ecl="M"
             />
           </View>
+          <Text style={styles.qrCaption}>
+            Scan to open the event registration page.
+          </Text>
         </Card>
-      ) : null}
+
+        {actionError ? <Text style={styles.actionError}>{actionError}</Text> : null}
+        <Button
+          label={closed ? 'Registration closed' : 'Register for this event'}
+          disabled={closed}
+          onPress={() => void openRegistration()}
+          style={styles.registerButton}
+        />
+      </View>
     </Screen>
   );
 }
 
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detail}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
+    </View>
+  );
+}
+
+function EventIllustration({ category }: { category: string }) {
+  return (
+    <View
+      style={styles.illustration}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <View style={styles.illustrationOrbit} />
+      <View style={styles.poster}>
+        <View style={styles.posterTop} />
+        <Text style={styles.posterBrand}>RALLY / EVENT NOTE</Text>
+        <Text style={styles.posterTitle}>A DAY{'\n'}WELL SPENT</Text>
+        <View style={styles.posterRule} />
+        <Text style={styles.posterCategory}>{category.toUpperCase()}</Text>
+      </View>
+      <View style={styles.illustrationSpark} />
+      <View style={styles.illustrationLine} />
+    </View>
+  );
+}
+
+function formatCountdown(deadline: string, now: number): string {
+  const remaining = new Date(deadline).getTime() - now;
+  if (!Number.isFinite(remaining)) return 'Time to be announced';
+
+  const totalMinutes = Math.max(0, Math.floor(remaining / 60_000));
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (days > 0) return `${days} days · ${String(hours).padStart(2, '0')} hours`;
+  if (hours > 0) return `${hours} hours · ${String(minutes).padStart(2, '0')} min`;
+  return `${minutes} minutes left`;
+}
+
 const styles = StyleSheet.create({
-  container: {
-    gap: spacing.md,
+  content: {
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.xxxl,
   },
   topBar: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    marginBottom: spacing.md,
   },
   backButton: {
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  badgeRow: {
-    flexDirection: 'row',
-    gap: spacing.xs,
+  backArrow: {
+    color: colors.ink,
+    fontSize: 28,
+    lineHeight: 32,
+    marginTop: -4,
   },
-  heroCard: {
-    padding: 0,
+  topLabel: {
+    color: colors.textMuted,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1.4,
+  },
+  topSpacer: {
+    width: 40,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  hero: {
+    height: 230,
     overflow: 'hidden',
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   banner: {
     width: '100%',
-    height: 180,
-    backgroundColor: colors.border,
+    height: '100%',
+    backgroundColor: colors.surfaceMuted,
   },
-  placeholder: {
-    width: '100%',
-    height: 88,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    justifyContent: 'center',
+  heroCaption: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: spacing.md,
-  },
-  placeholderText: {
-    fontSize: fontSizes.xs,
-    fontWeight: '700',
-    letterSpacing: 1,
-    color: colors.primary,
-  },
-  heroBody: {
-    padding: spacing.md,
-    gap: spacing.md,
-  },
-  title: {
-    fontSize: fontSizes.xl,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  description: {
-    fontSize: fontSizes.md,
-    color: colors.textMuted,
-    lineHeight: fontSizes.md * 1.45,
-  },
-  metaList: {
-    gap: spacing.sm,
-    paddingTop: spacing.sm,
+    paddingVertical: spacing.sm,
+    backgroundColor: 'rgba(255,255,255,0.94)',
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  metaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  heroCaptionText: {
+    color: colors.textSecondary,
+    fontSize: 9,
+    letterSpacing: 1,
+  },
+  heroCaptionIndex: {
+    color: colors.accent,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: 10,
+    fontVariant: ['tabular-nums'],
+  },
+  illustration: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceMuted,
+  },
+  illustrationOrbit: {
+    position: 'absolute',
+    width: 188,
+    height: 188,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  poster: {
+    width: 164,
+    height: 132,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.ink,
+    backgroundColor: colors.surface,
+    transform: [{ rotate: '-4deg' }],
+  },
+  posterTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 9,
+    backgroundColor: colors.accentSoft,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.ink,
+  },
+  posterBrand: {
+    color: colors.accent,
+    fontSize: 8,
+    letterSpacing: 1,
+    marginTop: spacing.xs,
+  },
+  posterTitle: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: 24,
+    lineHeight: 25,
+    marginTop: spacing.xs,
+  },
+  posterRule: {
+    width: '100%',
+    height: 1,
+    backgroundColor: colors.border,
+    marginTop: spacing.xs,
+  },
+  posterCategory: {
+    color: colors.textSecondary,
+    fontSize: 8,
+    letterSpacing: 0.8,
+    marginTop: spacing.xs,
+  },
+  illustrationSpark: {
+    position: 'absolute',
+    top: 42,
+    right: '22%',
+    width: 9,
+    height: 9,
+    borderRadius: radius.full,
+    backgroundColor: colors.accent,
+  },
+  illustrationLine: {
+    position: 'absolute',
+    bottom: 28,
+    left: '18%',
+    right: '18%',
+    height: 1,
+    backgroundColor: colors.ink,
+  },
+  body: {
+    paddingTop: spacing.xl,
     gap: spacing.md,
   },
-  metaLabel: {
-    fontSize: fontSizes.sm,
-    color: colors.textMuted,
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
   },
-  metaValue: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: fontSizes.sm,
+  title: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: typography.fontSize.display,
+    lineHeight: typography.lineHeight.display,
+  },
+  description: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.md,
+    lineHeight: typography.lineHeight.body,
+  },
+  whenCard: {
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
+  cardKicker: {
+    color: colors.accent,
+    fontSize: 9,
     fontWeight: '600',
-    color: colors.text,
+    letterSpacing: 1.1,
   },
-  urgentText: {
-    color: colors.warning,
+  detail: {
+    gap: spacing.xs,
+  },
+  detailLabel: {
+    color: colors.textMuted,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 1,
+  },
+  detailValue: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.display,
+    fontSize: fontSizes.md,
+  },
+  hairline: {
+    height: 1,
+    backgroundColor: colors.border,
+  },
+  deadlineCard: {
+    gap: spacing.sm,
+    padding: spacing.lg,
+    backgroundColor: colors.accentSoft,
+    borderColor: colors.accentSoft,
+  },
+  qrCard: {
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
+  qrFrame: {
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  qrCaption: {
+    color: colors.textSecondary,
+    fontSize: fontSizes.xs,
+    textAlign: 'center',
+  },
+  deadlineTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  deadlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: radius.full,
+    backgroundColor: colors.accent,
+  },
+  closedDot: {
+    backgroundColor: colors.danger,
+  },
+  countdown: {
+    color: colors.ink,
+    fontFamily: typography.fontFamily.mono,
+    fontSize: fontSizes.md,
+    fontVariant: ['tabular-nums'],
   },
   closedText: {
     color: colors.danger,
   },
-  qrCard: {
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  qrTitle: {
-    fontSize: fontSizes.md,
-    fontWeight: '700',
-    color: colors.text,
-  },
-  qrSubtitle: {
+  deadlineDate: {
+    color: colors.textSecondary,
     fontSize: fontSizes.xs,
-    color: colors.textMuted,
-    textAlign: 'center',
   },
-  qrFrame: {
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-  },
-  stateBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  stateTitle: {
-    fontSize: fontSizes.lg,
-    fontWeight: '700',
-    color: colors.text,
-    textAlign: 'center',
-  },
-  stateSubtitle: {
+  actionError: {
+    color: colors.danger,
     fontSize: fontSizes.sm,
-    color: colors.textMuted,
-    textAlign: 'center',
+    lineHeight: typography.lineHeight.body,
+  },
+  registerButton: {
+    marginTop: spacing.xs,
   },
 });

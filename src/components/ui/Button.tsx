@@ -1,114 +1,107 @@
-import React from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
+import type { PressableProps, TextStyle, ViewStyle } from 'react-native';
 
-import { colors, fontSizes, radius, spacing } from '../../theme';
+import { colors, radii, spacing, typography } from '../../theme';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'danger';
+type ButtonVariant = 'primary' | 'secondary' | 'text';
 
-export interface ButtonProps {
-  title: string;
-  onPress: () => void;
+type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
+  label?: string;
+  title?: string;
   variant?: ButtonVariant;
   loading?: boolean;
   disabled?: boolean;
-  style?: StyleProp<ViewStyle>;
-  accessibilityLabel?: string;
-}
-
-const VARIANT_CONFIG: Record<
-  ButtonVariant,
-  { container: ViewStyle; textColor: string }
-> = {
-  primary: {
-    container: {
-      backgroundColor: colors.primary,
-      borderColor: colors.primary,
-    },
-    textColor: colors.primaryText,
-  },
-  secondary: {
-    container: {
-      backgroundColor: colors.surface,
-      borderColor: colors.border,
-    },
-    textColor: colors.text,
-  },
-  danger: {
-    container: {
-      backgroundColor: colors.danger,
-      borderColor: colors.danger,
-    },
-    textColor: colors.primaryText,
-  },
+  style?: ViewStyle;
+  labelStyle?: TextStyle;
 };
 
-/**
- * Reusable action button using the app theme.
- * Automatically disables interaction and shows a spinner while `loading` is true.
- */
 export function Button({
+  label,
   title,
-  onPress,
   variant = 'primary',
   loading = false,
   disabled = false,
   style,
+  labelStyle,
   accessibilityLabel,
+  ...pressableProps
 }: ButtonProps) {
-  const isDisabled = disabled || loading;
-  const variantStyle = VARIANT_CONFIG[variant];
+  const unavailable = disabled || loading;
+  const buttonLabel = label ?? title ?? 'Continue';
 
   return (
     <Pressable
-      onPress={onPress}
-      disabled={isDisabled}
+      {...pressableProps}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      accessibilityLabel={accessibilityLabel ?? buttonLabel}
+      accessibilityState={{ disabled: unavailable, busy: loading }}
+      disabled={unavailable}
       style={({ pressed }) => [
         styles.base,
-        variantStyle.container,
-        isDisabled && styles.disabled,
-        pressed && !isDisabled && styles.pressed,
+        styles[variant],
+        unavailable && styles.disabled,
+        pressed && !unavailable && styles.pressed,
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={variantStyle.textColor} />
-      ) : (
-        <Text style={[styles.label, { color: variantStyle.textColor }]}>
-          {title}
-        </Text>
-      )}
+        <ActivityIndicator
+          color={variant === 'primary' ? colors.surface : colors.ink}
+          size="small"
+        />
+      ) : null}
+      <Text
+        style={[
+          styles.label,
+          variant === 'primary' && styles.primaryLabel,
+          variant === 'text' && styles.textLabel,
+          labelStyle,
+        ]}
+      >
+        {loading ? 'Please wait' : buttonLabel}
+      </Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 48,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
-    borderWidth: 1,
+    minHeight: 54,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.xl,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  primary: {
+    backgroundColor: colors.ink,
+  },
+  secondary: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  text: {
+    minHeight: 40,
+    paddingHorizontal: spacing.sm,
   },
   label: {
-    fontSize: fontSizes.md,
+    color: colors.text,
+    fontSize: typography.fontSize.body,
     fontWeight: '600',
+    letterSpacing: typography.letterSpacing.body,
+  },
+  primaryLabel: {
+    color: colors.surface,
+  },
+  textLabel: {
+    color: colors.accent,
   },
   disabled: {
-    opacity: 0.55,
+    opacity: 0.48,
   },
   pressed: {
-    opacity: 0.85,
+    opacity: 0.78,
   },
 });
